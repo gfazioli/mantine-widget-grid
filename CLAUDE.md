@@ -81,7 +81,7 @@ The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.cs
 - A saved layout read in an effect (`useLocalStorage`) comes one render after the mount: for 300ms another layout from the app is where the tiles start, not where they go.
 - `settle` runs only for the arrangement that was rendered last: with props on the grid itself the engine is one ahead for a render, and a settle there would use up what was measured.
 - `capture` keeps the first measure until `settle` has used it: with a controlled layout the app's answer comes in the same render as the change, and a second measure would find the page already moved.
-- A finger held for 150ms has the tile in hand, and lets go of it as a drag: with no movement it is still a tap (`end`), and the browser's own click was swallowed.
+- A finger held for 150ms has the tile in hand (with another one in hand already, only once it moves), and lets go of it as a drag: with no movement it is still a tap (`end`), and the browser's own click was swallowed.
 - Nobody says that a component of the app has sorted its own items: a `MutationObserver` on the grid does (`reordered`).
 - Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
 - In the top layer a tile loses the transforms of its parents and keeps their CSS `zoom`: its place on screen is divided by `currentCSSZoom`.
