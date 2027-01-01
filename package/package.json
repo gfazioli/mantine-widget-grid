@@ -1,26 +1,31 @@
 {
-  "name": "@gfazioli/mantine-led",
-  "version": "0.9.3",
-  "private": true,
-  "description": "A highly customizable LED indicator component for React applications built with Mantine. Provides visual feedback for status indicators with support for colors, sizes, animations, and controlled states.",
-  "homepage": "https://gfazioli.github.io/mantine-led/",
+  "name": "@gfazioli/mantine-widget-grid",
+  "version": "0.0.0",
+  "description": "A widget dashboard you arrange as on a phone's home screen: long press, drag, resize, remove and add.",
+  "homepage": "https://gfazioli.github.io/mantine-widget-grid/",
   "packageManager": "yarn@4.0.1",
   "license": "MIT",
   "author": "Giovambattista Fazioli <giovambattista.fazioli@gmail.com>",
   "keywords": [
     "component",
+    "dashboard",
+    "drag-and-drop",
     "extension",
-    "led",
-    "library",
+    "grid-layout",
+    "home-screen",
     "mantine",
     "mantine-ui",
     "mantine-v9",
     "nextjs",
     "react",
     "react-component",
+    "react-grid-layout",
     "reactjs",
+    "resizable",
+    "sortable",
     "typescript",
-    "ui"
+    "widget-grid",
+    "widgets"
   ],
   "main": "./dist/cjs/index.cjs",
   "module": "./dist/esm/index.mjs",
@@ -39,12 +44,12 @@
     "./styles.css": "./dist/styles.css",
     "./styles.layer.css": "./dist/styles.layer.css"
   },
-  "repository": "https://github.com/gfazioli/mantine-led.git",
+  "repository": "https://github.com/gfazioli/mantine-widget-grid.git",
   "peerDependencies": {
     "@mantine/core": ">=9.0.0",
     "@mantine/hooks": ">=9.0.0",
-    "react": "^18.x || ^19.x",
-    "react-dom": "^18.x || ^19.x"
+    "react": "^19.x",
+    "react-dom": "^19.x"
   },
-  "bugs": "https://github.com/gfazioli/mantine-led/issues"
+  "bugs": "https://github.com/gfazioli/mantine-widget-grid/issues"
 }

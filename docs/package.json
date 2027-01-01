@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@gfazioli/mantine-led": "workspace:*",
+    "@gfazioli/mantine-widget-grid": "workspace:*",
     "@mantine/code-highlight": "9.9.3",
     "@mantine/core": "9.9.3",
     "@mantine/hooks": "9.9.3",

@@ -25,12 +25,12 @@ export interface PackageData {
 }
 
 export const PACKAGE_DATA: PackageData = {
-  packageName: '@gfazioli/mantine-led',
+  packageName: '@gfazioli/mantine-widget-grid',
   packageDescription:
-    'A highly customizable LED indicator component for React applications built with Mantine. Provides visual feedback for status indicators with support for colors, sizes, animations, and controlled states.',
-  mdxFileUrl: 'https://github.com/gfazioli/mantine-led/blob/master/docs/docs.mdx',
-  repositoryUrl: 'https://github.com/gfazioli/mantine-led',
-  licenseUrl: 'https://github.com/gfazioli/mantine-led/blob/master/LICENSE',
+    'A widget dashboard you arrange as on a phone\'s home screen: long press, drag, resize, remove and add.',
+  mdxFileUrl: 'https://github.com/gfazioli/mantine-widget-grid/blob/master/docs/docs.mdx',
+  repositoryUrl: 'https://github.com/gfazioli/mantine-widget-grid',
+  licenseUrl: 'https://github.com/gfazioli/mantine-widget-grid/blob/master/LICENSE',
   author: {
     name: 'Giovambattista Fazioli',
     githubUsername: 'gfazioli',

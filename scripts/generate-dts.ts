@@ -8,7 +8,7 @@ async function generateDts() {
     await $`yarn tsc --project tsconfig.build.json`;
     // The `import` condition's types. A copy of index.d.ts would not do: under
     // moduleResolution node16/nodenext a .d.mts is an ES module, where its
-    // extensionless specifiers ('./Led') resolve to nothing and every export
+    // extensionless specifiers ('./WidgetGrid') resolve to nothing and every export
     // silently becomes `any`. `export *` carries no default export; the entry has none.
     await fs.writeFile(
       path.join(process.cwd(), 'package/dist/types/index.d.mts'),
