@@ -29,13 +29,13 @@ It requires **Mantine 9.x** and **React 19**.
 ## Features
 
 - 👆 **Long press to edit**: hold any tile, or start the edit mode from your own button
-- 🧲 **Always packed**: the others make room as you drag, and every gap closes by itself
+- 🧲 **Always packed**: the others make room as you drag, and a later tile that fits a gap fills it by itself
 - 📐 **Resize from the corner**, in whole cells, with a minimum and a maximum for each widget
 - 🗂️ **A gallery** with the widgets that are not on the grid, drawn for real: drag one in, drag one out
 - 💾 **A layout that is easy to save**: `{ id, w, h }[]`, and one call for every finished change
 - ↩️ **Undo, redo and reset**, by keyboard and from your own toolbar
 - 📱 **Responsive by container**: 2, 4 or 6 columns from the width of the grid, one order for all of them or a layout apart for the phone
-- ⚡ **No layout shift**: it is a CSS grid, so a server renders every tile where it will be
+- ⚡ **No layout shift**: it is a CSS grid, so a server that knows the layout renders every tile where it will be
 - 🪟 **Nothing in the way**: the tile in your hand is over scrolling parents, drawers and modals
 - ⌨️ **All by keyboard, and all by tap**: no step needs a drag
 - ♿ **Accessible**: every step is said to a screen reader, in your language
