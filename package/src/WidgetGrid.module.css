@@ -1,0 +1,625 @@
+.root,
+.preview {
+  --_accent: color-mix(
+    in srgb,
+    var(--widget-grid-color, var(--mantine-primary-color-filled)) 70%,
+    black
+  );
+  --_edge: var(--mantine-color-gray-3);
+  --_surface: var(--mantine-color-white);
+  --_badge: var(--mantine-color-gray-3);
+  --_badge-ink: var(--mantine-color-gray-9);
+  --_arc: var(--mantine-color-gray-6);
+  --_lift: 0 24px 44px rgba(0, 0, 0, 0.24), 0 4px 10px rgba(0, 0, 0, 0.12);
+  --_pill: var(--mantine-color-dark-9);
+  --_pill-ink: var(--mantine-color-white);
+  --_radius: var(--widget-grid-radius, var(--mantine-radius-lg));
+  --_padding: var(--widget-grid-padding, var(--mantine-spacing-md));
+
+  @mixin dark {
+    --_accent: color-mix(
+      in srgb,
+      var(--widget-grid-color, var(--mantine-primary-color-filled)) 60%,
+      white
+    );
+    --_edge: var(--mantine-color-dark-4);
+    --_surface: var(--mantine-color-dark-6);
+    --_badge: var(--mantine-color-dark-3);
+    --_badge-ink: var(--mantine-color-white);
+    --_arc: var(--mantine-color-dark-2);
+    --_lift:
+      0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 44px rgba(0, 0, 0, 0.6),
+      0 4px 10px rgba(0, 0, 0, 0.4);
+    --_pill: var(--mantine-color-gray-0);
+    --_pill-ink: var(--mantine-color-dark-9);
+  }
+}
+
+.root {
+  container: widget-grid / inline-size;
+  position: relative;
+  width: 100%;
+  outline: none;
+}
+
+/* A widget in the gallery, which says how big it is on the grid and how much room it has. */
+.preview {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--_width) * 1px);
+  height: calc(var(--_height) * 1px);
+  border-radius: var(--_radius);
+  text-align: start;
+  transform: scale(tan(atan2(100cqw, var(--_width) * 1px)));
+  transform-origin: 0 0;
+}
+
+.grid {
+  --_column: calc(
+    (100cqw - (var(--widget-grid-cols) - 1) * var(--widget-grid-gap)) / var(--widget-grid-cols)
+  );
+  /* Half of the gap around a tile is its own: no hit area goes past it */
+  --_reach: calc(var(--widget-grid-gap) / 2);
+  --_out: min(8px, var(--_reach));
+
+  position: relative;
+  display: grid;
+  grid-auto-flow: row dense;
+  grid-template-columns: repeat(var(--widget-grid-cols), minmax(0, 1fr));
+  grid-auto-rows: var(--widget-grid-row-height);
+  gap: var(--widget-grid-gap);
+  min-height: var(--widget-grid-row-height);
+  reading-flow: grid-rows;
+}
+
+/* The cell. It never moves by itself, and while its tile is in hand it shows where it lands. */
+.item {
+  position: relative;
+  grid-row: span var(--widget-grid-h);
+  grid-column: span min(var(--widget-grid-w), var(--widget-grid-cols));
+  order: var(--widget-grid-order, 0);
+  container-type: size;
+  border-radius: var(--_radius);
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid color-mix(in srgb, var(--_accent) 70%, transparent);
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--_accent) 12%, transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  &[data-held] {
+    z-index: 2;
+  }
+
+  &[data-held]::before {
+    opacity: 1;
+    transition: opacity 150ms;
+  }
+
+  &:has(> [data-moving]):not([data-held]) {
+    z-index: 1;
+  }
+
+  /* Out of the flow: the others close up. */
+  &[data-outside],
+  &[data-leaving] {
+    position: absolute;
+    grid-area: auto;
+  }
+
+  &[data-outside]::before {
+    opacity: 0;
+    transition: none;
+  }
+
+  &[data-leaving] {
+    pointer-events: none;
+  }
+}
+
+.mover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+
+  /* In the top layer, over everything and out of every scrolling parent. */
+  &[popover] {
+    position: fixed;
+    inset: 0 auto auto 0;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    color: inherit;
+    background: none;
+    pointer-events: none;
+  }
+}
+
+.jiggler {
+  /* The corner of every tile travels as far, so a wide one does not swing more than a small one. */
+  --_angle: min(2deg, atan2(var(--widget-grid-jiggle-travel, 2px), hypot(50cqw, 50cqh)));
+  --_sway: calc(520ms + var(--_pace) * 12ms);
+
+  position: absolute;
+  inset: 0;
+  border-radius: var(--_radius);
+  transition: scale 180ms ease-out;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    opacity: 0;
+    box-shadow: var(--_lift);
+    transition: opacity 150ms;
+  }
+
+  .item[data-pressing] & {
+    scale: 0.97;
+    transition: scale 330ms cubic-bezier(0.3, 0, 0.6, 1) 120ms;
+  }
+
+  /* 12px more on the long side, whatever the size. */
+  .item[data-held='move'] & {
+    scale: clamp(1.02, 1 + tan(atan2(12px, max(100cqw, 100cqh))), 1.06);
+    transition: scale 200ms cubic-bezier(0.2, 0.9, 0.3, 1.4);
+  }
+
+  .item[data-held] &::before {
+    opacity: 1;
+  }
+
+  /* As small as in the gallery it goes to, or comes from. */
+  .item[data-outside] & {
+    scale: 0.5;
+    transition: scale 180ms ease-out;
+  }
+
+  .root[data-editing][data-jiggle] .item:not([data-held], [data-leaving]) & {
+    animation:
+      widget-grid-sway var(--_sway) calc(var(--_phase) * 260ms) infinite,
+      widget-grid-float calc(var(--_sway) * 1.3) calc(var(--_phase) * 260ms) infinite;
+  }
+
+  .root:not([data-pointer]) .item:focus-visible & {
+    outline: 2px solid var(--_accent);
+    outline-offset: 2px;
+    animation: none;
+  }
+
+  .root:not([data-pointer]) .item[data-held]:focus-visible & {
+    outline-width: 3px;
+  }
+}
+
+@keyframes widget-grid-sway {
+  0% {
+    rotate: 0deg;
+    animation-timing-function: cubic-bezier(0.39, 0.58, 0.57, 1);
+  }
+
+  25% {
+    rotate: calc(var(--_angle) * var(--_dir));
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+
+  75% {
+    rotate: calc(var(--_angle) * var(--_dir) * -1);
+    animation-timing-function: cubic-bezier(0.47, 0, 0.75, 0.72);
+  }
+
+  100% {
+    rotate: 0deg;
+  }
+}
+
+@keyframes widget-grid-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+
+  50% {
+    translate: 0 0.8px;
+  }
+}
+
+.card {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid var(--_edge);
+  border-radius: inherit;
+  background: var(--_surface);
+  box-shadow: var(--mantine-shadow-xs);
+  transition: border-color 150ms;
+
+  [data-variant='bare'] > &,
+  .root[data-variant='bare'] & {
+    overflow: visible;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .root[data-editing]:not([data-jiggle], [data-variant='bare']) & {
+    border-color: color-mix(in srgb, var(--mantine-color-text) 35%, transparent);
+  }
+}
+
+.content {
+  --_fade: 24px;
+
+  container: widget / size;
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  padding: var(--_padding);
+  border-radius: inherit;
+  scrollbar-width: thin;
+
+  [data-variant='bare'] > .card > &,
+  .root[data-variant='bare'] & {
+    padding: 0;
+  }
+
+  &[data-overflow='end'] {
+    mask-image: linear-gradient(to top, transparent, #000 var(--_fade));
+  }
+
+  &[data-overflow='start'] {
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--_fade));
+  }
+
+  &[data-overflow='both'] {
+    mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      #000 var(--_fade),
+      #000 calc(100% - var(--_fade)),
+      transparent
+    );
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--_accent);
+    outline-offset: -3px;
+  }
+}
+
+.root[data-editing] .item {
+  cursor: grab;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.root[data-dragging],
+.root[data-dragging] .item {
+  cursor: grabbing;
+}
+
+.item[data-pressing] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* ---- The badge that removes and the corner that resizes ---- */
+
+.remove,
+.resize {
+  position: absolute;
+  z-index: 1;
+  width: min(44px, 50% + var(--_reach));
+  height: min(44px, 50% + var(--_reach));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  color: inherit;
+  background: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 120ms,
+    visibility 0s 120ms;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.remove {
+  inset-block-start: calc(var(--_reach) * -1);
+  inset-inline-start: calc(var(--_reach) * -1);
+  cursor: pointer;
+}
+
+.resize {
+  inset-block-end: calc(var(--_reach) * -1);
+  inset-inline-end: calc(var(--_reach) * -1);
+  cursor: nwse-resize;
+  touch-action: none;
+
+  @mixin rtl {
+    cursor: nesw-resize;
+  }
+}
+
+.root[data-editing] .item:not([data-held]) .remove,
+.root[data-editing] .item:not([data-held='move']) .resize {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms;
+}
+
+.removeIcon {
+  position: absolute;
+  inset-block-start: calc(var(--_reach) - var(--_out));
+  inset-inline-start: calc(var(--_reach) - var(--_out));
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--_badge-ink);
+  background: var(--_badge);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  scale: 0.4;
+  transition:
+    scale 120ms,
+    background-color 100ms,
+    color 100ms;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 11px;
+    left: 7px;
+    width: 10px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+  }
+
+  .remove:focus-visible & {
+    outline: 2px solid var(--_accent);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    .remove:hover & {
+      color: var(--mantine-color-white);
+      background: var(--mantine-color-red-filled);
+    }
+  }
+}
+
+.resizeIcon {
+  --_bend: calc(var(--_radius) + 3px);
+  --_box: clamp(16px, var(--_bend), 28px);
+
+  position: absolute;
+  inset-block-end: calc(var(--_reach) - 3px);
+  inset-inline-end: calc(var(--_reach) - 3px);
+  width: var(--_box);
+  height: var(--_box);
+  border: 0 solid var(--_arc);
+  border-inline-end-width: 4px;
+  border-block-end-width: 4px;
+  border-end-end-radius: min(var(--_bend), var(--_box));
+  filter: drop-shadow(0 0 1px var(--mantine-color-body));
+  scale: 0.4;
+  transition:
+    scale 120ms,
+    border-color 100ms;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--_arc);
+  }
+
+  &::before {
+    inset-block-start: -2px;
+    inset-inline-end: -4px;
+  }
+
+  &::after {
+    inset-block-end: -4px;
+    inset-inline-start: -2px;
+  }
+
+  .item[data-held='resize'] & {
+    --_arc: var(--_accent);
+  }
+
+  @media (hover: hover) {
+    .resize:hover & {
+      --_arc: var(--_accent);
+    }
+  }
+}
+
+.root[data-editing] .removeIcon,
+.root[data-editing] .resizeIcon {
+  scale: 1;
+  transition:
+    scale 250ms cubic-bezier(0.2, 0.9, 0.3, 1.5),
+    background-color 100ms,
+    color 100ms;
+}
+
+.size {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--_pill-ink);
+  font-weight: 600;
+  font-size: var(--mantine-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--_pill);
+  opacity: 0;
+  translate: -50% -50%;
+  transition: opacity 120ms;
+  pointer-events: none;
+
+  .item[data-held='resize'] & {
+    opacity: 1;
+  }
+}
+
+/* ---- The way in for the keyboard, seen only when it is on it ---- */
+
+.edit {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 3;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--mantine-radius-default);
+  color: var(--_pill-ink);
+  font-weight: 600;
+  font-size: var(--mantine-font-size-sm);
+  font-family: inherit;
+  line-height: 1;
+  background: var(--_pill);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--_accent);
+    outline-offset: 2px;
+  }
+
+  &:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.empty {
+  grid-column: 1 / -1;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed color-mix(in srgb, var(--mantine-color-text) 30%, transparent);
+  border-radius: var(--_radius);
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root[data-editing] .item .jiggler {
+    animation: none;
+  }
+
+  .item .jiggler {
+    transition: none;
+  }
+
+  .item[data-pressing] .jiggler {
+    scale: none;
+    box-shadow: 0 0 0 3px var(--_accent);
+    transition: box-shadow 330ms linear 120ms;
+  }
+
+  .item[data-held='move']:not([data-outside]) .jiggler {
+    scale: none;
+  }
+
+  .removeIcon,
+  .resizeIcon {
+    scale: 1;
+  }
+
+  .root[data-editing]:not([data-variant='bare']) .card {
+    border-color: color-mix(in srgb, var(--mantine-color-text) 35%, transparent);
+  }
+}
+
+@media (forced-colors: active) {
+  .card {
+    border: 1px solid CanvasText;
+  }
+
+  .item::before {
+    border: 2px dashed Highlight;
+    background: none;
+  }
+
+  .item[data-held] .card {
+    border: 2px solid Highlight;
+  }
+
+  .removeIcon {
+    border: 1px solid ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .removeIcon::before {
+    top: 10px;
+    left: 6px;
+    background: ButtonText;
+  }
+
+  .resizeIcon {
+    --_arc: ButtonText;
+
+    filter: none;
+  }
+
+  .resizeIcon::before,
+  .resizeIcon::after {
+    background: ButtonText;
+  }
+
+  .size,
+  .edit {
+    border: 1px solid ButtonText;
+  }
+}
+
+@media print {
+  .item {
+    break-inside: avoid;
+  }
+
+  .root .item .jiggler {
+    animation: none;
+  }
+
+  .card {
+    box-shadow: none;
+  }
+
+  .content[data-overflow] {
+    mask-image: none;
+  }
+
+  .root .remove,
+  .root .resize,
+  .size,
+  .edit {
+    display: none;
+  }
+}

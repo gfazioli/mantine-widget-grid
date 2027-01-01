@@ -1,0 +1,800 @@
+import type { Gestures } from './gestures';
+import { DEFAULT_LABELS, type WidgetGridLabels } from './labels';
+import {
+  clampSize,
+  indexTowards,
+  moveTo,
+  neighbour,
+  pack,
+  sameLayout,
+  type Direction,
+  type Metrics,
+  type WidgetGridLayout,
+  type WidgetGridLimits,
+} from './layout';
+
+/** Layouts of their own for some of the widths of `cols`, by the same keys. */
+export type WidgetGridLayouts = Record<string, WidgetGridLayout>;
+
+export interface WidgetGridOptions {
+  /** The tiles in order, with their size. A declared item that is not in it waits in the gallery. Without it every item is on the grid, in the order it is written */
+  layout?: WidgetGridLayout;
+
+  /** Uncontrolled layout at the start, and what `reset` goes back to */
+  defaultLayout?: WidgetGridLayout;
+
+  /** Called once for every finished change: on release, not during a drag */
+  onLayoutChange?: (layout: WidgetGridLayout) => void;
+
+  /** Layouts of their own for some of the widths of `cols`, by the same keys: `{ base: phoneLayout }`. Each is edited on its own, every other width follows `layout` */
+  layouts?: WidgetGridLayouts;
+
+  /** Uncontrolled separate layouts at the start, and what `reset` goes back to */
+  defaultLayouts?: WidgetGridLayouts;
+
+  /** Called once for every finished change to one of `layouts`, with all of them */
+  onLayoutsChange?: (layouts: WidgetGridLayouts) => void;
+
+  /** The tiles can be moved, resized and removed. `false` with no `onEditingChange` locks the grid */
+  editing?: boolean;
+
+  /** Uncontrolled edit mode at the start, `false` by default */
+  defaultEditing?: boolean;
+
+  /** Called when the edit mode starts or ends, by a long press and the keyboard too */
+  onEditingChange?: (editing: boolean) => void;
+}
+
+export interface WidgetGridItemInfo {
+  id: string;
+  label: string;
+}
+
+/** What `useWidgetGrid` returns: what the grid shows, and what can be done to it. */
+export interface WidgetGridStore {
+  /** The layout on screen: the one of this width when it has its own */
+  layout: WidgetGridLayout;
+  layouts: WidgetGridLayouts;
+  editing: boolean;
+  /** Declared items that are not on the grid */
+  available: WidgetGridItemInfo[];
+  canUndo: boolean;
+  canRedo: boolean;
+  setEditing: (editing: boolean) => void;
+  toggleEditing: () => void;
+  /** Puts an item on the grid, last unless an index is given, with the size it had before it was removed */
+  add: (id: string, index?: number) => void;
+  remove: (id: string) => void;
+  /** Moves a tile to another place in the order */
+  move: (id: string, index: number) => void;
+  /** Resizes a tile within its limits */
+  resize: (id: string, size: { w?: number; h?: number }) => void;
+  undo: () => void;
+  redo: () => void;
+  /** Back to `defaultLayout` and `defaultLayouts`. It can be undone */
+  reset: () => void;
+  /** @internal */
+  engine: WidgetGridEngine;
+}
+
+/** A declared item, as its component registers it. */
+export interface ItemEntry extends WidgetGridLimits {
+  id: string;
+  label: string;
+  w: number;
+  h: number;
+  resizable: boolean;
+  removable: boolean;
+  /** Something in the DOM for every item, on the grid or not: what gives the declared order */
+  anchor: () => Node | null;
+}
+
+export type HoldKind = 'move' | 'resize';
+
+/** What holds the tile: a drag, or a pick-up by key or by tap that waits for the next one. */
+export type HoldBy = 'drag' | 'key' | 'tap';
+
+export interface Hold {
+  id: string;
+  kind: HoldKind;
+  by: HoldBy;
+  /** It comes from the gallery, and out of the grid it goes back there */
+  isNew: boolean;
+}
+
+interface Saved {
+  layout: WidgetGridLayout | null;
+  layouts: WidgetGridLayouts;
+}
+
+interface History {
+  past: Saved[];
+  future: Saved[];
+}
+
+export interface EngineState extends Saved {
+  editing: boolean;
+  /** The layout while a tile is held, and until a controlled parent has answered */
+  draft: WidgetGridLayout | null;
+  held: Hold | null;
+  /** The tile in hand has no place on the grid where it is now: let go there it is in the gallery */
+  outside: boolean;
+  /** The tile that Tab goes to in the edit mode */
+  active: string | null;
+  /** Tiles on their way out */
+  leaving: readonly string[];
+  /** The key of `cols` for the width on screen */
+  level: string;
+  cols: number;
+  /** Goes up at every change that can move a tile */
+  arrangement: number;
+  /** Goes up when the declared items change */
+  declared: number;
+  /** Cells and gaps in px, once the grid is on the page */
+  metrics: Metrics | null;
+  /** What the pointer does, once the grid is on the page */
+  gestures: Gestures | null;
+  /** Where the gallery wants the preview of each widget */
+  slots: Readonly<Record<string, HTMLElement>>;
+  message: string;
+}
+
+/** What draws the grid: told before and after every change that moves a tile. */
+export interface EngineView {
+  capture: () => void;
+  /** The tiles are about to stop swinging, all of them or one */
+  still: (id?: string) => void;
+  focus: (id: string | null) => void;
+  /** The focus of a tile that goes is for the one in its place */
+  passFocus: (from: string, to: string | null) => void;
+  /** The edit mode is about to change: the focus, if it is here, has to find its place again */
+  holdFocus: () => void;
+}
+
+const HISTORY = 50;
+/** How long a tile on its way out stays on the page: its animation, and a little more. */
+const LEAVING = 200;
+/** The rows a tile with no `maxH` goes up to by taps. */
+const TALLEST = 4;
+
+/** A layout the grid can lay out: no id twice, whole sizes from 1. */
+function clean(layout: WidgetGridLayout): WidgetGridLayout {
+  const seen = new Set<string>();
+  const size = (value: number) => Math.max(1, Math.round(Number.isFinite(value) ? value : 1));
+  const result = layout.filter(({ id }) => !seen.has(id) && seen.add(id));
+  return result.every(({ w, h }) => size(w) === w && size(h) === h)
+    ? result.length === layout.length
+      ? layout
+      : result
+    : result.map(({ id, w, h }) => ({ id, w: size(w), h: size(h) }));
+}
+
+const cleanAll = (layouts: WidgetGridLayouts): WidgetGridLayouts =>
+  Object.fromEntries(Object.entries(layouts).map(([key, layout]) => [key, clean(layout)]));
+
+const sameLayouts = (a: WidgetGridLayouts, b: WidgetGridLayouts) => {
+  const keys = Object.keys(a);
+  return (
+    a === b ||
+    (keys.length === Object.keys(b).length &&
+      keys.every((key) => key in b && sameLayout(a[key], b[key])))
+  );
+};
+
+const sameSaved = (a: Saved, b: Saved) =>
+  sameLayout(a.layout, b.layout) && sameLayouts(a.layouts, b.layouts);
+
+/**
+ * The state of one grid, outside React: a drag changes it many times a second, and only the tiles
+ * that move render. The component draws it, the hook shows it to the app.
+ */
+export class WidgetGridEngine {
+  state: EngineState;
+  labels: WidgetGridLabels = DEFAULT_LABELS;
+  view: EngineView | null = null;
+  /** The galleries on the page: a tile let go over one of them is removed */
+  readonly galleries = new Set<HTMLElement>();
+
+  private options: WidgetGridOptions;
+  private readonly initial: Saved;
+  private readonly items = new Map<string, ItemEntry>();
+  private readonly sizes = new Map<string, { w: number; h: number }>();
+  private readonly listeners = new Set<() => void>();
+  private history: History = { past: [], future: [] };
+  /** What a controlled parent was told last, and the history once it takes it */
+  private asked: { saved: Saved; history: History; waiting: boolean } | null = null;
+  private shown: Omit<WidgetGridStore, 'engine'> | null = null;
+  private stale = true;
+
+  constructor(options: WidgetGridOptions) {
+    this.options = options;
+    const layout = options.layout ?? options.defaultLayout;
+    this.state = {
+      layout: layout ? clean(layout) : null,
+      layouts: cleanAll(options.layouts ?? options.defaultLayouts ?? {}),
+      editing: options.editing ?? options.defaultEditing ?? false,
+      draft: null,
+      held: null,
+      outside: false,
+      active: null,
+      leaving: [],
+      level: 'base',
+      cols: 1,
+      arrangement: 0,
+      declared: 0,
+      metrics: null,
+      gestures: null,
+      slots: {},
+      message: '',
+    };
+    this.initial = {
+      layout: options.defaultLayout ? clean(options.defaultLayout) : this.state.layout,
+      layouts: options.defaultLayouts ? cleanAll(options.defaultLayouts) : this.state.layouts,
+    };
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getState = () => this.state;
+
+  private set(change: Partial<EngineState>, moves = false) {
+    if (moves) {
+      this.view?.capture();
+      change.arrangement = this.state.arrangement + 1;
+    }
+    this.state = { ...this.state, ...change };
+    this.stale = true;
+    this.listeners.forEach((listener) => listener());
+  }
+
+  /* ---- What the app gives ---- */
+
+  /** The props of the last render. A controlled value that changed moves the tiles. */
+  sync(options: WidgetGridOptions) {
+    this.options = options;
+    const { state } = this;
+    const saved: Saved = {
+      layout: options.layout ? clean(options.layout) : state.layout,
+      layouts: options.layouts ? cleanAll(options.layouts) : state.layouts,
+    };
+    const change: Partial<EngineState> = {};
+    let moves = false;
+
+    if (!sameSaved(saved, state)) {
+      // An answer, maybe with a correction, or late; anything else is another layout, with no past.
+      const { asked } = this;
+      const answers = asked && (asked.waiting || sameSaved(saved, asked.saved));
+      this.history = answers ? asked.history : { past: [], future: [] };
+      this.asked = null;
+      Object.assign(change, saved, { draft: null, held: null, outside: false });
+      moves = true;
+    }
+
+    if (options.editing !== undefined && options.editing !== state.editing) {
+      if (!options.editing) {
+        this.drop();
+        this.view?.still();
+      }
+      this.view?.holdFocus();
+      change.editing = options.editing;
+    }
+    if (Object.keys(change).length) this.set(change, moves);
+  }
+
+  register(entry: ItemEntry) {
+    const before = this.items.get(entry.id);
+    this.items.set(entry.id, entry);
+    if (!before || before.label !== entry.label || before.w !== entry.w || before.h !== entry.h) {
+      this.set({ declared: this.state.declared + 1 });
+    }
+  }
+
+  unregister(entry: ItemEntry) {
+    if (this.items.get(entry.id) !== entry) return;
+    this.items.delete(entry.id);
+    if (this.state.held?.id === entry.id) this.cancel();
+    this.set({ declared: this.state.declared + 1 });
+  }
+
+  item(id: string) {
+    return this.items.get(id);
+  }
+
+  label(id: string) {
+    return this.items.get(id)?.label ?? id;
+  }
+
+  /** The width on screen has changed, and with it the columns. */
+  setLevel(level: string, cols: number) {
+    if (level === this.state.level && cols === this.state.cols) return;
+    this.cancel();
+    this.set({ level, cols }, true);
+  }
+
+  /** The grid is on the page. */
+  connect(view: EngineView, gestures: Gestures) {
+    this.view = view;
+    this.set({ gestures });
+    return () => {
+      this.view = null;
+      this.set({ gestures: null });
+    };
+  }
+
+  setMetrics(metrics: Metrics) {
+    const before = this.state.metrics;
+    const keys = Object.keys(metrics) as (keyof Metrics)[];
+    if (!before || keys.some((key) => before[key] !== metrics[key])) this.set({ metrics });
+  }
+
+  /** Where a gallery shows the preview of a widget, which the widget itself draws there. */
+  setSlot(id: string, element: HTMLElement) {
+    this.set({ slots: { ...this.state.slots, [id]: element } });
+    return () => {
+      if (this.state.slots[id] !== element) return;
+      const { [id]: _gone, ...slots } = this.state.slots;
+      this.set({ slots });
+    };
+  }
+
+  /* ---- What is on the grid ---- */
+
+  /** The declared items in the order of the page, for a grid with no layout yet. */
+  private declared(): ItemEntry[] {
+    return [...this.items.values()].sort((a, b) => {
+      const [from, to] = [a.anchor(), b.anchor()];
+      if (!from || !to) return 0;
+      return from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+    });
+  }
+
+  private own() {
+    return this.state.level in this.state.layouts;
+  }
+
+  /** The saved layout for this width, with the entries whose item is not declared. */
+  private saved(): WidgetGridLayout {
+    const { layout, layouts, level } = this.state;
+    if (this.own()) return layouts[level];
+    return layout ?? this.declared().map(({ id, w, h }) => ({ id, w, h }));
+  }
+
+  private visible(layout: WidgetGridLayout) {
+    return layout.filter(({ id }) => this.items.has(id));
+  }
+
+  /** The layout of every width of `cols` that has its own, and the one of the others. */
+  layoutAt(level: string): WidgetGridLayout | null {
+    const { draft, layout, layouts } = this.state;
+    return (level === this.state.level && draft) || layouts[level] || layout;
+  }
+
+  /** The order the page is written in, null when it is the one of the code. It reads the same on the server. */
+  order(): string[] | null {
+    return (this.state.layouts[this.state.level] ?? this.state.layout)?.map(({ id }) => id) ?? null;
+  }
+
+  /** The tiles on screen, in order. */
+  current(): WidgetGridLayout {
+    return this.visible(this.state.draft ?? this.saved());
+  }
+
+  has(id: string) {
+    return this.current().some((item) => item.id === id);
+  }
+
+  available(): WidgetGridItemInfo[] {
+    const saved = new Set(this.saved().map(({ id }) => id));
+    return this.declared()
+      .filter(({ id }) => !saved.has(id))
+      .map(({ id, label }) => ({ id, label }));
+  }
+
+  /** Where a tile is, all from 1. */
+  place(id: string) {
+    const tiles = this.current();
+    const cell = pack(tiles, this.state.cols).get(id);
+    return {
+      column: (cell?.x ?? 0) + 1,
+      row: (cell?.y ?? 0) + 1,
+      index: tiles.findIndex((item) => item.id === id) + 1,
+      count: tiles.length,
+    };
+  }
+
+  /** The size a tile is seen at: no more columns than there are. */
+  sizeSeen(id: string) {
+    const { w, h } = this.current().find((item) => item.id === id) ?? this.sizeOf(id);
+    return { w: Math.min(w, this.state.cols), h };
+  }
+
+  /** The one tile that Tab goes to: the arrows go to the others. */
+  tabStop(): string | null {
+    const tiles = this.current();
+    const { active } = this.state;
+    return tiles.some(({ id }) => id === active) ? active : (tiles[0]?.id ?? null);
+  }
+
+  setActive(id: string) {
+    if (id !== this.state.active) this.set({ active: id });
+  }
+
+  say(message: string) {
+    // The same words twice in a row are read once: a space that is not seen makes them new.
+    this.set({ message: message === this.state.message ? `${message}\u00a0` : message });
+  }
+
+  /* ---- Changes that are saved ---- */
+
+  /** Puts back, after the tile they followed, the entries whose item is not declared. */
+  private withHidden(next: WidgetGridLayout): WidgetGridLayout {
+    const saved = this.saved();
+    const result = [...next];
+    saved.forEach((entry, i) => {
+      if (this.items.has(entry.id)) return;
+      const before = saved[i - 1];
+      result.splice(before ? result.findIndex(({ id }) => id === before.id) + 1 : 0, 0, entry);
+    });
+    return result;
+  }
+
+  /** The tiles that go with this change: each keeps the size it had, for when it comes back. */
+  private leavingFor(next: WidgetGridLayout | null) {
+    const stays = new Set(next?.map(({ id }) => id) ?? this.items.keys());
+    const gone = this.visible(this.saved()).filter(({ id }) => !stays.has(id));
+    gone.forEach(({ id, w, h }) => this.sizes.set(id, { w, h }));
+    return this.leave(gone.map(({ id }) => id)).filter((id) => !stays.has(id));
+  }
+
+  private leave(ids: string[]) {
+    if (ids.length) {
+      setTimeout(() => {
+        this.set({ leaving: this.state.leaving.filter((id) => !ids.includes(id)) });
+      }, LEAVING);
+    }
+    return [...new Set([...this.state.leaving, ...ids])];
+  }
+
+  private emit(next: Saved, history: History) {
+    const { state, options } = this;
+    const layoutChanged = !sameLayout(next.layout, state.layout);
+    const layoutsChanged = !sameLayouts(next.layouts, state.layouts);
+    const asks =
+      (layoutChanged && options.layout !== undefined) ||
+      (layoutsChanged && options.layouts !== undefined);
+
+    const change: Partial<EngineState> = {
+      held: null,
+      outside: false,
+      draft: null,
+      leaving: this.leavingFor((this.own() && next.layouts[state.level]) || next.layout),
+    };
+    if (layoutChanged && options.layout === undefined) change.layout = next.layout;
+    if (layoutsChanged && options.layouts === undefined) change.layouts = next.layouts;
+    if (asks) {
+      // A controlled grid keeps showing the change until the app has had the time to take it.
+      change.draft = this.own() ? next.layouts[state.level] : next.layout;
+      const asked = { saved: next, history, waiting: true };
+      this.asked = asked;
+      requestAnimationFrame(() => {
+        asked.waiting = false;
+        if (this.asked === asked && !this.state.held) this.set({ draft: null }, true);
+      });
+    } else {
+      this.history = history;
+    }
+    this.set(change, true);
+    if (layoutChanged) options.onLayoutChange?.(next.layout ?? this.saved());
+    if (layoutsChanged) options.onLayoutsChange?.(next.layouts);
+  }
+
+  private commit(tiles: WidgetGridLayout): boolean {
+    const { layout, layouts, level } = this.state;
+    const next = this.withHidden(tiles);
+    if (sameLayout(next, this.saved())) {
+      if (this.state.draft || this.state.held) {
+        this.set({ draft: null, held: null, outside: false }, true);
+      }
+      return false;
+    }
+    this.emit(
+      this.own() ? { layout, layouts: { ...layouts, [level]: next } } : { layout: next, layouts },
+      this.extended()
+    );
+    return true;
+  }
+
+  private now(): Saved {
+    return { layout: this.state.layout, layouts: this.state.layouts };
+  }
+
+  /** The history once a new change is saved. */
+  private extended(): History {
+    return { past: [...this.history.past, this.now()].slice(-HISTORY), future: [] };
+  }
+
+  undo = () => {
+    this.cancel();
+    const { past, future } = this.history;
+    if (!past.length) {
+      this.say(this.labels.nothingToUndo);
+      return;
+    }
+    this.emit(past[past.length - 1], { past: past.slice(0, -1), future: [...future, this.now()] });
+    this.say(this.labels.undone);
+  };
+
+  redo = () => {
+    this.cancel();
+    const { past, future } = this.history;
+    if (!future.length) {
+      this.say(this.labels.nothingToRedo);
+      return;
+    }
+    this.emit(future[future.length - 1], {
+      past: [...past, this.now()],
+      future: future.slice(0, -1),
+    });
+    this.say(this.labels.redone);
+  };
+
+  reset = () => {
+    this.cancel();
+    if (!sameSaved(this.initial, this.now())) this.emit(this.initial, this.extended());
+  };
+
+  /** The size an item comes back with. */
+  sizeOf(id: string) {
+    const entry = this.items.get(id);
+    return this.sizes.get(id) ?? { w: entry?.w ?? 1, h: entry?.h ?? 1 };
+  }
+
+  withNew(id: string, index: number): WidgetGridLayout {
+    const tiles = this.visible(this.saved());
+    return moveTo([...tiles, { id, ...this.sizeOf(id) }], id, index);
+  }
+
+  add = (id: string, index = Infinity) => {
+    this.cancel();
+    if (!this.items.has(id) || this.has(id)) return;
+    this.commit(this.withNew(id, index));
+    this.say(this.labels.added(this.label(id), this.place(id)));
+  };
+
+  remove = (id: string) => {
+    if (this.state.held?.id !== id) this.cancel();
+    const tiles = this.visible(this.saved());
+    const index = tiles.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const rest = tiles.filter((item) => item.id !== id);
+    this.commit(rest);
+    this.view?.passFocus(id, rest[Math.min(index, rest.length - 1)]?.id ?? null);
+    this.say(this.labels.removed(this.label(id)));
+  };
+
+  move = (id: string, index: number) => {
+    this.cancel();
+    if (this.has(id)) this.commit(moveTo(this.current(), id, index));
+  };
+
+  resize = (id: string, size: { w?: number; h?: number }) => {
+    this.cancel();
+    if (this.has(id)) this.commit(this.sized(id, size));
+  };
+
+  /** The layout with the tile at another size: a side the caller does not change keeps what is saved. */
+  sized(id: string, size: { w?: number; h?: number }): WidgetGridLayout {
+    const entry = this.items.get(id);
+    return this.current().map((item) => {
+      if (item.id !== id) return item;
+      const { cols } = this.state;
+      const next = clampSize({ w: size.w ?? item.w, h: size.h ?? item.h }, entry ?? {}, cols);
+      return {
+        id,
+        w: size.w === undefined || next.w === Math.min(item.w, cols) ? item.w : next.w,
+        h: size.h === undefined ? item.h : next.h,
+      };
+    });
+  }
+
+  /* ---- A tile in hand ---- */
+
+  hold(id: string, kind: HoldKind, by: HoldBy, isNew = false) {
+    this.drop();
+    this.view?.still(id);
+    const draft = isNew ? this.withNew(id, Infinity) : this.visible(this.saved());
+    const active = isNew ? this.state.active : id;
+    this.set({ held: { id, kind, by, isNew }, draft, active, outside: isNew }, true);
+    if (by !== 'drag') this.say(this.labels.pickedUp(this.label(id), this.place(id)));
+  }
+
+  /** Where the tile would land, or how big it would be, if it were let go now. */
+  arrange(draft: WidgetGridLayout, outside = false) {
+    const { state } = this;
+    if (!state.held) return;
+    if (outside !== state.outside || !sameLayout(draft, this.current())) {
+      this.set({ draft, outside }, true);
+    }
+  }
+
+  /** Lets the tile go where it is. */
+  drop() {
+    const { held, outside, draft } = this.state;
+    if (!held || !draft) return;
+    const { id, isNew, kind } = held;
+    if (outside) {
+      if (isNew) this.cancel();
+      else this.remove(id);
+      return;
+    }
+    this.commit(this.visible(draft));
+    const label = this.label(id);
+    this.say(
+      isNew
+        ? this.labels.added(label, this.place(id))
+        : kind === 'move'
+          ? this.labels.dropped(label, this.place(id))
+          : this.labels.resized(label, this.sizeSeen(id))
+    );
+  }
+
+  /** Lets the tile go back where it was. */
+  cancel(announce = false) {
+    const { held } = this.state;
+    if (!held) return;
+    this.set(
+      {
+        held: null,
+        draft: null,
+        outside: false,
+        ...(held.isNew ? { leaving: this.leave([held.id]) } : null),
+      },
+      true
+    );
+    if (announce) this.say(this.labels.cancelled(this.label(held.id)));
+  }
+
+  /* ---- The keyboard, and a tap that picks up ---- */
+
+  /** Puts the tile in hand in the place of another one. */
+  landOn(target: string) {
+    const { held } = this.state;
+    const tiles = this.current();
+    if (!held) return;
+    this.arrange(
+      moveTo(
+        tiles,
+        held.id,
+        tiles.findIndex(({ id }) => id === target)
+      )
+    );
+    this.drop();
+  }
+
+  toggleHold(id: string, by: HoldBy) {
+    const { held } = this.state;
+    if (held?.id === id) this.drop();
+    else this.hold(id, 'move', by);
+  }
+
+  /** An arrow: to the next tile, or to the next place for the one in hand. */
+  step(id: string, direction: Direction) {
+    const { held, cols } = this.state;
+    const tiles = this.current();
+    if (held?.id !== id) {
+      const next = neighbour(tiles, id, direction, cols);
+      if (next) this.view?.focus(next);
+      return;
+    }
+    const index = indexTowards(tiles, id, direction, cols);
+    if (tiles[index]?.id === id) this.say(this.labels.edge);
+    else this.stepTo(id, index);
+  }
+
+  /** The first and the last place. */
+  stepTo(id: string, index: number) {
+    const tiles = this.current();
+    if (this.state.held?.id !== id) {
+      this.view?.focus(tiles[Math.min(index, tiles.length - 1)].id);
+      return;
+    }
+    this.arrange(moveTo(tiles, id, index));
+    this.say(this.labels.moved(this.label(id), this.place(id)));
+  }
+
+  /** One cell more or one less. */
+  grow(id: string, by: { w?: number; h?: number }) {
+    const { w, h } = this.sizeSeen(id);
+    this.resizeNow(id, { w: by.w && w + by.w, h: by.h && h + by.h });
+  }
+
+  /** A tap on the corner: the next size, and from the biggest back to the smallest. */
+  nextSize(id: string) {
+    const { w, h } = this.sizeSeen(id);
+    const limits: WidgetGridLimits = this.items.get(id) ?? {};
+    const { cols } = this.state;
+    const least = clampSize({ w: 1, h: 1 }, limits, cols);
+    const most = clampSize({ w: cols, h: limits.maxH ?? Math.max(h, TALLEST) }, limits, cols);
+    if (w < most.w) this.resizeNow(id, { w: w + 1 });
+    else this.resizeNow(id, { w: least.w, h: h < most.h ? h + 1 : least.h });
+  }
+
+  private resizeNow(id: string, size: { w?: number; h?: number }) {
+    if (!this.has(id) || this.items.get(id)?.resizable === false) return;
+    const before = this.sizeSeen(id);
+    const next = this.sized(id, size);
+    if (this.state.held) this.arrange(next);
+    else this.commit(next);
+    const after = this.sizeSeen(id);
+    const same = before.w === after.w && before.h === after.h;
+    this.say(this.labels[same ? 'limit' : 'resized'](this.label(id), after));
+  }
+
+  /* ---- The edit mode ---- */
+
+  /** The app lets the grid start the edit mode by itself. */
+  canStart() {
+    return this.options.editing === undefined || this.options.onEditingChange !== undefined;
+  }
+
+  setEditing = (editing: boolean) => {
+    if (editing === this.state.editing) return;
+    if (!editing) this.drop();
+    if (this.options.editing === undefined) {
+      if (!editing) this.view?.still();
+      this.view?.holdFocus();
+      this.set({ editing });
+      this.say(editing ? this.labels.started(this.current().length) : this.labels.ended);
+    }
+    this.options.onEditingChange?.(editing);
+  };
+
+  toggleEditing = () => this.setEditing(!this.state.editing);
+
+  /* ---- What the app sees ---- */
+
+  /** The same object until something the app can see has changed: a drag does not render it. */
+  show = (): Omit<WidgetGridStore, 'engine'> => {
+    const { shown, state, history } = this;
+    if (shown && !this.stale) return shown;
+    this.stale = false;
+    const next = {
+      layout: this.visible(this.saved()),
+      layouts: state.layouts,
+      editing: state.editing,
+      available: this.available(),
+      canUndo: history.past.length > 0,
+      canRedo: history.future.length > 0,
+    };
+    const same =
+      shown &&
+      sameLayout(shown.layout, next.layout) &&
+      shown.layouts === next.layouts &&
+      shown.editing === next.editing &&
+      shown.canUndo === next.canUndo &&
+      shown.canRedo === next.canRedo &&
+      shown.available.length === next.available.length &&
+      shown.available.every(
+        ({ id, label }, i) => next.available[i].id === id && next.available[i].label === label
+      );
+    if (same) return shown;
+    this.shown = {
+      ...next,
+      setEditing: this.setEditing,
+      toggleEditing: this.toggleEditing,
+      add: this.add,
+      remove: this.remove,
+      move: this.move,
+      resize: this.resize,
+      undo: this.undo,
+      redo: this.redo,
+      reset: this.reset,
+    };
+    return this.shown;
+  };
+}

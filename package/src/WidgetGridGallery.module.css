@@ -1,0 +1,113 @@
+.root {
+  --_accent: color-mix(in srgb, var(--mantine-primary-color-filled) 70%, black);
+  --_tray: var(--mantine-color-gray-1);
+
+  display: flex;
+  gap: var(--mantine-spacing-md);
+  align-items: flex-end;
+  overflow: auto hidden;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--mantine-radius-lg);
+  outline: none;
+  list-style: none;
+  background: var(--_tray);
+  box-shadow: inset 0 0 0 1.5px transparent;
+  transition: box-shadow 150ms;
+  scrollbar-width: thin;
+
+  @mixin dark {
+    --_accent: color-mix(in srgb, var(--mantine-primary-color-filled) 60%, white);
+    --_tray: var(--mantine-color-dark-8);
+  }
+
+  &[data-orientation='vertical'] {
+    flex-direction: column;
+    align-items: center;
+    overflow: hidden auto;
+  }
+
+  &[data-drop] {
+    box-shadow: inset 0 0 0 1.5px var(--_accent);
+  }
+}
+
+.item {
+  flex: none;
+  max-width: 100%;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--mantine-radius-md);
+  outline: none;
+  color: inherit;
+  font: inherit;
+  background: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+
+  &:focus-visible {
+    outline: 2px solid var(--_accent);
+    outline-offset: -1px;
+  }
+}
+
+.preview {
+  container-type: inline-size;
+  position: relative;
+  max-width: 100%;
+  border-radius: var(--mantine-radius-md);
+  transition: translate 150ms ease-out;
+
+  @media (hover: hover) {
+    .tile:hover:not([data-out]) & {
+      translate: 0 -3px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  .tile[data-out] & {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mantine-color-text) 25%, transparent);
+  }
+}
+
+.label {
+  font-weight: 500;
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.size {
+  color: var(--mantine-color-dimmed);
+  font-weight: 400;
+}
+
+.empty {
+  flex: 1;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-height: 104px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+@media print {
+  .root {
+    display: none;
+  }
+}
