@@ -22,10 +22,14 @@ import {
 } from '@mantine/core';
 import { useId, useIsomorphicEffect, useMergedRef } from '@mantine/hooks';
 import React, { useMemo, useRef, useState } from 'react';
-import type { WidgetGridLayouts, WidgetGridStore } from './engine';
+import {
+  engineOf,
+  type WidgetGridEngine,
+  type WidgetGridOptions,
+  type WidgetGridStore,
+} from './engine';
 import { Gestures } from './gestures';
 import { DEFAULT_LABELS, type WidgetGridLabels } from './labels';
-import type { WidgetGridLayout } from './layout';
 import { containerStyles, levelsOf, responsive, type ContainerProp } from './levels';
 import { useEngine, useWidgetGrid } from './use-widget-grid';
 import { GridView } from './view';
@@ -61,34 +65,7 @@ export type WidgetGridCssVariables = {
     | '--widget-grid-jiggle-travel';
 };
 
-export interface WidgetGridBaseProps {
-  /** The tiles in order, with their size: `{ id, w, h }[]`. An item that is not in it waits in the gallery. Without it every item is on the grid, in the order it is written */
-  layout?: WidgetGridLayout;
-
-  /** Uncontrolled layout at the start, and what `reset` goes back to */
-  defaultLayout?: WidgetGridLayout;
-
-  /** Called once for every finished change: on release, not during a drag */
-  onLayoutChange?: (layout: WidgetGridLayout) => void;
-
-  /** Layouts of their own for some of the widths of `cols`, by the same keys: `{ base: phoneLayout }`. Each is edited on its own, every other width follows `layout` */
-  layouts?: WidgetGridLayouts;
-
-  /** Uncontrolled separate layouts at the start, and what `reset` goes back to */
-  defaultLayouts?: WidgetGridLayouts;
-
-  /** Called once for every finished change to one of `layouts`, with all of them */
-  onLayoutsChange?: (layouts: WidgetGridLayouts) => void;
-
-  /** The tiles can be moved, resized and removed. `false` with no `onEditingChange` locks the grid */
-  editing?: boolean;
-
-  /** Uncontrolled edit mode at the start, `false` by default */
-  defaultEditing?: boolean;
-
-  /** Called when the edit mode starts or ends, by a long press and the keyboard too */
-  onEditingChange?: (editing: boolean) => void;
-
+export interface WidgetGridBaseProps extends WidgetGridOptions {
   /** What `useWidgetGrid` returns. The layout and the edit mode are then the hook's, and the props above are not read */
   store?: WidgetGridStore;
 
@@ -172,12 +149,9 @@ function sortChildren(children: React.ReactNode, order: string[] | null) {
   if (!order) return children;
   const places = new Map(order.map((id, index) => [id, index]));
   const place = (child: React.ReactNode) =>
-    (React.isValidElement<{ id?: string }>(child) && places.get(child.props.id ?? '')) ?? Infinity;
-  const list = React.Children.toArray(children);
-  return list
-    .map((child, index) => ({ child, index, at: place(child) }))
-    .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? -1 : 1))
-    .map(({ child }) => child);
+    (React.isValidElement<{ id?: string }>(child) ? places.get(child.props.id ?? '') : undefined) ??
+    places.size;
+  return React.Children.toArray(children).sort((a, b) => place(a) - place(b));
 }
 
 export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
@@ -235,9 +209,9 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
     defaultEditing,
     onEditingChange,
   });
-  const { engine } = store ?? own;
+  const engine = engineOf(store ?? own);
   const words = useMemo(() => ({ ...DEFAULT_LABELS, ...labels }), [labels]);
-  engine.labels = words;
+  useIsomorphicEffect(() => engine.setLabels(words), [engine, words]);
 
   const getStyles = useStyles<WidgetGridFactory>({
     name: 'WidgetGrid',
@@ -259,10 +233,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
 
   // With no script there is no edit mode to start
   const awake = useEngine(engine, () => engine.state.gestures !== null);
-  const empty = useEngine(engine, () => {
-    const { layout: list, layouts: lists, level, declared } = engine.state;
-    return declared ? !engine.current().length : (lists[level] ?? list)?.length === 0;
-  });
+  const empty = useEngine(engine, () => engine.isEmpty());
 
   /* ---- On the page ---- */
 
@@ -331,9 +302,9 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const { order } = written.current;
   const sorted = useMemo(() => sortChildren(children, order), [children, order?.join('\n')]);
 
-  useIsomorphicEffect(() => {
-    view.settle();
-  }, [view, arrangement, sorted]);
+  useIsomorphicEffect(() => engine.reordered(), [engine, sorted]);
+
+  useIsomorphicEffect(() => view.settle(), [view, arrangement, sorted]);
 
   useIsomorphicEffect(() => {
     view.calm();
@@ -376,8 +347,8 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const look = useMemo(() => Object.fromEntries(variables) as React.CSSProperties, [lookKey]);
 
   const context = useMemo(
-    () => ({ engine, getStyles, view, levels, variant, vars: look, helpId }),
-    [engine, getStyles, view, levels, variant, look, helpId]
+    () => ({ engine, getStyles, view, labels: words, levels, variant, vars: look, helpId }),
+    [engine, getStyles, view, words, levels, variant, look, helpId]
   );
 
   return (
@@ -429,7 +400,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
 });
 
 /** What a screen reader is told. On its own, so that its words render nothing else. */
-function Message({ engine }: { engine: WidgetGridStore['engine'] }) {
+function Message({ engine }: { engine: WidgetGridEngine }) {
   const message = useEngine(engine, () => engine.state.message);
   return (
     <VisuallyHidden role="status" aria-live="assertive">

@@ -1,6 +1,6 @@
 import { useIsomorphicEffect } from '@mantine/hooks';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { WidgetGridEngine, type WidgetGridOptions, type WidgetGridStore } from './engine';
+import { storeOf, WidgetGridEngine, type WidgetGridOptions, type WidgetGridStore } from './engine';
 
 /** Follows a part of the state, and renders only when that part changes. */
 export function useEngine<T>(engine: WidgetGridEngine, select: () => T): T {
@@ -15,5 +15,5 @@ export function useWidgetGrid(options: WidgetGridOptions = {}): WidgetGridStore 
   const [engine] = useState(() => new WidgetGridEngine(options));
   useIsomorphicEffect(() => engine.sync(options));
   const shown = useEngine(engine, engine.show);
-  return useMemo(() => ({ ...shown, engine }), [shown, engine]);
+  return useMemo(() => storeOf(shown, engine), [shown, engine]);
 }

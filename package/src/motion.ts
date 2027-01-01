@@ -1,3 +1,5 @@
+import { clamp } from '@mantine/hooks';
+
 /** Spring constants, for a mass of 1. */
 export interface SpringConfig {
   stiffness: number;
@@ -45,7 +47,7 @@ export class Spring {
   }
 
   release(velocity: number, config: SpringConfig) {
-    this.velocity = Math.max(-MAX_RELEASE_SPEED, Math.min(MAX_RELEASE_SPEED, velocity));
+    this.velocity = clamp(velocity, -MAX_RELEASE_SPEED, MAX_RELEASE_SPEED);
     this.config = config;
   }
 }

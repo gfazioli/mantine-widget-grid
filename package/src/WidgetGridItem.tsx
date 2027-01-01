@@ -13,9 +13,11 @@ import { useIsomorphicEffect, useMergedRef } from '@mantine/hooks';
 import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { ItemEntry } from './engine';
+import type { Direction } from './layout';
 import { containerStyles } from './levels';
 import { useOverflow } from './use-overflow';
 import { useEngine } from './use-widget-grid';
+import { isRtl } from './view';
 import { useWidgetGridContext } from './WidgetGrid.context';
 import classes from './WidgetGrid.module.css';
 
@@ -88,27 +90,47 @@ function scatter(id: string, step: number) {
   return (hash * step) % 1;
 }
 
-const ARROWS: Record<string, 'left' | 'right' | 'up' | 'down'> = {
+const ARROWS: Record<string, Direction> = {
   ArrowLeft: 'left',
   ArrowRight: 'right',
   ArrowUp: 'up',
   ArrowDown: 'down',
 };
 
+const MIRROR: Record<Direction, Direction> = {
+  left: 'right',
+  right: 'left',
+  up: 'up',
+  down: 'down',
+};
+
+const defaultProps = {
+  w: 1,
+  h: 1,
+  resizable: true,
+  removable: true,
+} satisfies Partial<WidgetGridItemProps>;
+
 export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
-  const props = useProps('WidgetGridItem', null, _props);
-  const { id, label = id, w = 1, h = 1, minW, maxW, minH, maxH } = props;
-  const { resizable = true, removable = true } = props;
+  const props = useProps('WidgetGridItem', defaultProps, _props);
+  const { id, label = id, w, h, minW, maxW, minH, maxH, resizable, removable } = props;
   const { engine } = useWidgetGridContext();
   const anchor = useRef<HTMLTemplateElement>(null);
   const tile = useRef<HTMLDivElement>(null);
 
   const entry = useRef<ItemEntry | null>(null);
   useIsomorphicEffect(() => {
-    const limits = { minW, maxW, minH, maxH };
-    const options = { id, label, w, h, ...limits, resizable, removable };
     entry.current = {
-      ...options,
+      id,
+      label,
+      w,
+      h,
+      minW,
+      maxW,
+      minH,
+      maxH,
+      resizable,
+      removable,
       anchor: () => tile.current ?? anchor.current,
     };
     engine.register(entry.current);
@@ -120,24 +142,15 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
     [engine, id]
   );
 
-  // On the grid at this width or at another one, where the style sheet shows it.
-  const shown = useEngine(engine, () => {
-    const { layout, layouts, draft, held, leaving } = engine.state;
-    return (
-      (!layout && !draft) ||
-      held?.id === id ||
-      leaving.includes(id) ||
-      [layout, draft, ...Object.values(layouts)].some((list) => list?.some((it) => it.id === id))
-    );
-  });
-
+  const isTile = useEngine(engine, () => engine.isTile(id));
   const slot = useEngine(engine, () => engine.state.slots[id]);
 
   // Off the grid it keeps its place among the children, which is the order of a grid with no layout.
-  return shown ? (
-    <Tile {...props} tile={tile} />
-  ) : (
-    <template ref={anchor}>{slot && createPortal(<Preview {...props} />, slot)}</template>
+  return (
+    <>
+      {isTile ? <Tile {...props} tile={tile} /> : <template ref={anchor} />}
+      {slot && createPortal(<Preview {...props} />, slot)}
+    </>
   );
 });
 
@@ -155,18 +168,23 @@ function Preview({ classNames, styles, children }: WidgetGridItemProps) {
   );
 }
 
-function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElement | null> }) {
+type TileProps = WidgetGridItemProps &
+  Required<Pick<WidgetGridItemProps, keyof typeof defaultProps>> & {
+    tile: React.RefObject<HTMLDivElement | null>;
+  };
+
+function Tile(props: TileProps) {
   const {
     id,
     label = id,
-    w = 1,
-    h = 1,
+    w,
+    h,
     minW,
     maxW,
     minH,
     maxH,
-    resizable = true,
-    removable = true,
+    resizable,
+    removable,
     children,
     tile,
     classNames,
@@ -181,7 +199,7 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
     ...others
   } = props;
 
-  const { engine, getStyles, view, levels, helpId } = useWidgetGridContext();
+  const { engine, getStyles, view, labels, levels, helpId } = useWidgetGridContext();
   const responsiveClassName = useRandomClassName();
   const mover = useRef<HTMLDivElement>(null);
   const jiggler = useRef<HTMLDivElement>(null);
@@ -227,7 +245,7 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
     return `${seen.w} × ${seen.h}`;
   });
   const name = useEngine(engine, () =>
-    editing ? engine.labels.tileName(label, { ...engine.sizeSeen(id), ...engine.place(id) }) : label
+    editing ? labels.tileName(label, { ...engine.sizeSeen(id), ...engine.place(id) }) : label
   );
   const scrolls = useOverflow(content, children);
 
@@ -255,28 +273,21 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
     onKeyDown?.(event);
     if (event.defaultPrevented || event.target !== event.currentTarget) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const direction = ARROWS[event.key];
-
     if (!engine.state.editing) return;
+    const arrow = ARROWS[event.key];
+    const direction = arrow && isRtl(event.currentTarget) ? MIRROR[arrow] : arrow;
     if (event.key === ' ' || event.key === 'Enter') {
       engine.toggleHold(id, 'key');
     } else if (direction && event.shiftKey) {
-      const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
-      const wider = direction === (rtl ? 'left' : 'right');
-      engine.grow(
-        id,
-        direction === 'up' || direction === 'down'
-          ? { h: direction === 'down' ? 1 : -1 }
-          : { w: wider ? 1 : -1 }
-      );
+      const by = direction === 'right' || direction === 'down' ? 1 : -1;
+      const upright = direction === 'up' || direction === 'down';
+      engine.grow(id, upright ? { h: by } : { w: by });
     } else if (direction) {
-      const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
-      const sides = { left: 'right', right: 'left', up: 'up', down: 'down' } as const;
-      engine.step(id, rtl ? sides[direction] : direction);
+      engine.step(id, direction);
     } else if (event.key === 'Home' || event.key === 'End') {
       engine.stepTo(id, event.key === 'Home' ? 0 : Infinity);
     } else if ((event.key === 'Delete' || event.key === 'Backspace') && removable) {
-      engine.remove(id);
+      engine.discard(id);
     } else {
       return;
     }
@@ -300,7 +311,7 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
         className={`${ownStyle.className} ${responsiveClassName}`}
         ref={useMergedRef(ref, tile)}
         role="group"
-        aria-roledescription={engine.labels.tile}
+        aria-roledescription={labels.tile}
         aria-label={name}
         aria-describedby={editing ? helpId : undefined}
         tabIndex={editing ? (isTabStop ? 0 : -1) : undefined}
@@ -341,10 +352,10 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
                 {...getStyles('remove', stylesApi)}
                 type="button"
                 tabIndex={-1}
-                aria-label={engine.labels.remove(label)}
+                aria-label={labels.remove(label)}
                 data-widget-grid-remove
                 // The next tile may bring its badge under a double click
-                onClick={(event) => event.detail < 2 && engine.remove(id)}
+                onClick={(event) => event.detail < 2 && engine.discard(id)}
               >
                 <span {...getStyles('removeIcon', stylesApi)} />
               </button>
@@ -354,7 +365,7 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
                 {...getStyles('resize', stylesApi)}
                 type="button"
                 tabIndex={-1}
-                aria-label={engine.labels.resize(label)}
+                aria-label={labels.resize(label)}
                 data-widget-grid-resize
                 onClick={() => engine.nextSize(id)}
               >

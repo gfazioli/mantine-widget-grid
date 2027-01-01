@@ -10,7 +10,13 @@ import {
 } from '@mantine/core';
 import { useMergedRef } from '@mantine/hooks';
 import React, { useCallback, useEffect, useRef } from 'react';
-import type { WidgetGridEngine, WidgetGridItemInfo, WidgetGridStore } from './engine';
+import {
+  engineOf,
+  type WidgetGridEngine,
+  type WidgetGridItemInfo,
+  type WidgetGridStore,
+} from './engine';
+import type { WidgetGridLabels } from './labels';
 import { tileSize } from './layout';
 import { useEngine } from './use-widget-grid';
 import classes from './WidgetGridGallery.module.css';
@@ -70,7 +76,8 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
     ref,
     ...others
   } = props;
-  const { engine, available } = store;
+  const { available } = store;
+  const engine = engineOf(store);
 
   const getStyles = useStyles<WidgetGridGalleryFactory>({
     name: 'WidgetGridGallery',
@@ -85,6 +92,7 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
   });
 
   const root = useRef<HTMLUListElement>(null);
+  const labels = useEngine(engine, () => engine.state.labels);
   const gestures = useEngine(engine, () => engine.state.gestures);
   const declared = useEngine(engine, () => engine.state.declared > 0);
   const drop = useEngine(engine, () => engine.state.outside && !engine.state.held?.isNew);
@@ -109,7 +117,7 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
   return (
     <Box
       component="ul"
-      aria-label={engine.labels.gallery}
+      aria-label={labels.gallery}
       tabIndex={-1}
       {...getStyles('root')}
       {...others}
@@ -119,14 +127,12 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
       {available.map((item) => (
         <li key={item.id} {...getStyles('item')}>
           <GalleryTile
-            {...{ engine, item, scale, getStyles }}
+            {...{ engine, item, labels, scale, getStyles }}
             onAdd={(from, byKey) => add(item.id, from, byKey)}
           />
         </li>
       ))}
-      {declared && !available.length && (
-        <li {...getStyles('empty')}>{engine.labels.galleryEmpty}</li>
-      )}
+      {declared && !available.length && <li {...getStyles('empty')}>{labels.galleryEmpty}</li>}
     </Box>
   );
 });
@@ -134,16 +140,17 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
 interface GalleryTileProps {
   engine: WidgetGridEngine;
   item: WidgetGridItemInfo;
+  labels: WidgetGridLabels;
   scale: number;
   getStyles: ReturnType<typeof useStyles<WidgetGridGalleryFactory>>;
   onAdd: (from: DOMRect, byKey: boolean) => void;
 }
 
-function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: GalleryTileProps) {
+function GalleryTile({ engine, item, labels, scale, getStyles, onAdd }: GalleryTileProps) {
+  const { id, label, w, h } = item;
   const metrics = useEngine(engine, () => engine.state.metrics);
   const out = useEngine(engine, () => engine.state.held?.id === id);
-  const size = engine.sizeOf(id);
-  const px = metrics && tileSize(size, metrics);
+  const px = metrics && tileSize({ w, h }, metrics);
   const preview = useRef<HTMLDivElement>(null);
   const release = useRef<(() => void) | null>(null);
 
@@ -161,7 +168,7 @@ function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: G
     <button
       {...getStyles('tile')}
       type="button"
-      aria-label={engine.labels.addTile(label, { w: size.w, h: size.h })}
+      aria-label={labels.addTile(label, { w, h })}
       data-out={out || undefined}
       data-widget-grid-add
       onPointerDown={(event) =>
@@ -184,7 +191,7 @@ function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: G
       <span {...getStyles('label')}>
         {label}{' '}
         <span {...getStyles('size')}>
-          {size.w} × {size.h}
+          {w} × {h}
         </span>
       </span>
     </button>

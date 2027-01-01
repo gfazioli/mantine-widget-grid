@@ -78,9 +78,9 @@ function setup(options: WidgetGridOptions = {}, props: Partial<WidgetGridProps> 
     ...view,
     store,
     tile,
-    order: () => store.current.layout.map(({ id }) => id).join(''),
+    order: () => store.current.tiles.map(({ id }) => id).join(''),
     size: (id: string) => {
-      const { w, h } = store.current.layout.find((item) => item.id === id)!;
+      const { w, h } = store.current.tiles.find((item) => item.id === id)!;
       return `${w}x${h}`;
     },
     said: () => view.getByRole('status').textContent!.replace(/\u00a0/g, ''),
@@ -113,7 +113,7 @@ describe('the layout', () => {
   it('shows the tiles of the layout, and leaves the others to the gallery', () => {
     const { tile, store } = setup();
     expect([...'abcd'].map((id) => Boolean(tile(id)))).toEqual([true, true, true, false]);
-    expect(store.current.available).toEqual([{ id: 'd', label: 'Delta' }]);
+    expect(store.current.available).toEqual([{ id: 'd', label: 'Delta', w: 2, h: 2 }]);
   });
 
   it('gives each tile its place and its size as CSS, in the order of the layout', () => {
@@ -143,6 +143,7 @@ describe('the layout', () => {
     expect(order()).toBe('ab');
     act(() => store.current.move('b', 0));
     expect(onLayoutChange).toHaveBeenCalledWith([LAYOUT[1], LAYOUT[0], ghost]);
+    expect(store.current.layout).toEqual([LAYOUT[1], LAYOUT[0], ghost]);
   });
 
   it('cleans a layout that says the same tile twice, or a size that is not whole', () => {
@@ -150,6 +151,34 @@ describe('the layout', () => {
       defaultLayout: [{ id: 'a', w: 0, h: 1.4 }, LAYOUT[1], { id: 'a', w: 2, h: 2 }],
     });
     expect(store.current.layout).toEqual([{ id: 'a', w: 1, h: 1 }, LAYOUT[1]]);
+  });
+
+  it('follows the children when there is no layout and they change their order', () => {
+    const list = ['a', 'b', 'c'].map((id) => <WidgetGrid.Item key={id} id={id} />);
+    let store!: WidgetGridStore;
+    function Demo({ children }: { children: React.ReactNode }) {
+      store = useWidgetGrid();
+      return (
+        <MantineProvider>
+          <WidgetGrid store={store}>{children}</WidgetGrid>
+        </MantineProvider>
+      );
+    }
+    const { rerender } = testingRender(<Demo>{list}</Demo>);
+    rerender(<Demo>{[list[2], list[0], list[1]]}</Demo>);
+    expect(store.tiles.map(({ id }) => id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('takes as a store only what the hook returns', () => {
+    const store = {} as WidgetGridStore;
+    const render = () =>
+      testingRender(
+        <MantineProvider>
+          <WidgetGrid store={store} />
+        </MantineProvider>
+      );
+    expect(render).toThrow('`store` takes what `useWidgetGrid` returns');
+    error.mockClear();
   });
 
   it('says so when it is empty', () => {
@@ -277,7 +306,7 @@ describe('a controlled layout', () => {
     testingRender(<App />, {
       wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
     });
-    const order = () => app.store.layout.map(({ id }) => id).join('');
+    const order = () => app.store.tiles.map(({ id }) => id).join('');
     act(() => app.store.move('c', 0));
     expect([order(), app.store.canUndo]).toEqual(['cab', true]);
     act(() => app.store.undo());
@@ -303,6 +332,25 @@ describe('a layout of its own for a width', () => {
     act(() => store.current.move('a', 0));
     expect(onLayoutsChange).toHaveBeenCalledWith({ base: [LAYOUT[0], LAYOUT[1]] });
     expect(onLayoutChange).not.toHaveBeenCalled();
+    expect(store.current.layout).toEqual(LAYOUT);
+    expect(store.current.layouts).toEqual({ base: store.current.tiles });
+  });
+
+  it('draws in the gallery a widget that is only on the grid of another width', () => {
+    const { getByRole, store } = setup(
+      { defaultLayouts: { base: [LAYOUT[1]] } },
+      {
+        cols: { base: 2, '600px': 4 },
+        children: [
+          <WidgetGrid.Item key="a" id="a" label="Alpha">
+            What Alpha shows
+          </WidgetGrid.Item>,
+          <WidgetGrid.Item key="b" id="b" label="Beta" />,
+        ],
+      }
+    );
+    expect(store.current.available.map(({ id }) => id)).toEqual(['a']);
+    expect(getByRole('button', { name: /^Add Alpha/ })).toHaveTextContent('What Alpha shows');
   });
 });
 
@@ -403,6 +451,18 @@ describe('the keyboard', () => {
     edit();
     fireEvent.keyDown(tile('a')!.querySelector('input')!, { key: 'Delete' });
     expect(order()).toBe('a');
+  });
+});
+
+describe('the store', () => {
+  it('leaves the focus where it is when the app removes a tile', () => {
+    const { store, focus, edit, tile } = setup();
+    act(() => store.current.remove('a'));
+    expect(document.body).toHaveFocus();
+    edit();
+    focus('b');
+    act(() => store.current.remove('b'));
+    expect(tile('c')).toHaveFocus();
   });
 });
 
@@ -598,10 +658,11 @@ describe('the props', () => {
   });
 
   it('change the words', () => {
-    const { store, said } = setup(
+    const { store, said, getByRole } = setup(
       {},
-      { labels: { removed: (label) => `${label} rimosso.`, edit: 'Modifica' } }
+      { labels: { removed: (label) => `${label} rimosso.`, gallery: 'Galleria' } }
     );
+    expect(getByRole('list', { name: 'Galleria' })).toBeInTheDocument();
     act(() => store.current.remove('a'));
     expect(said()).toBe('Alpha rimosso.');
   });

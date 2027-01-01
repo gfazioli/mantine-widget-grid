@@ -1,3 +1,4 @@
+import { shallowEqual } from '@mantine/hooks';
 import type { Gestures } from './gestures';
 import { DEFAULT_LABELS, type WidgetGridLabels } from './labels';
 import {
@@ -7,9 +8,11 @@ import {
   neighbour,
   pack,
   sameLayout,
+  type Cell,
   type Direction,
   type Metrics,
   type WidgetGridLayout,
+  type WidgetGridLayoutItem,
   type WidgetGridLimits,
 } from './layout';
 
@@ -17,7 +20,7 @@ import {
 export type WidgetGridLayouts = Record<string, WidgetGridLayout>;
 
 export interface WidgetGridOptions {
-  /** The tiles in order, with their size. A declared item that is not in it waits in the gallery. Without it every item is on the grid, in the order it is written */
+  /** The tiles in order, with their size: `{ id, w, h }[]`. An item that is not in it waits in the gallery. Without it every item is on the grid, in the order it is written */
   layout?: WidgetGridLayout;
 
   /** Uncontrolled layout at the start, and what `reset` goes back to */
@@ -45,19 +48,22 @@ export interface WidgetGridOptions {
   onEditingChange?: (editing: boolean) => void;
 }
 
-export interface WidgetGridItemInfo {
-  id: string;
+/** A widget that is not on the grid, with the size it comes back with. */
+export interface WidgetGridItemInfo extends WidgetGridLayoutItem {
   label: string;
 }
 
 /** What `useWidgetGrid` returns: what the grid shows, and what can be done to it. */
 export interface WidgetGridStore {
-  /** The layout on screen: the one of this width when it has its own */
+  /** What `onLayoutChange` is called with: the layout to save */
   layout: WidgetGridLayout;
+  /** What `onLayoutsChange` is called with: the separate layouts to save */
   layouts: WidgetGridLayouts;
-  editing: boolean;
-  /** Declared items that are not on the grid */
+  /** The tiles on the grid at this width, in order */
+  tiles: WidgetGridLayout;
+  /** The widgets that are not on the grid at this width */
   available: WidgetGridItemInfo[];
+  editing: boolean;
   canUndo: boolean;
   canRedo: boolean;
   setEditing: (editing: boolean) => void;
@@ -73,8 +79,20 @@ export interface WidgetGridStore {
   redo: () => void;
   /** Back to `defaultLayout` and `defaultLayouts`. It can be undone */
   reset: () => void;
-  /** @internal */
-  engine: WidgetGridEngine;
+}
+
+const ENGINE = Symbol('WidgetGridEngine');
+
+/** The store the app gets has its engine under a symbol, out of its type: it is ours to change. */
+export function storeOf(shown: WidgetGridStore, engine: WidgetGridEngine): WidgetGridStore {
+  const store = { ...shown, [ENGINE]: engine };
+  return store;
+}
+
+export function engineOf(store: WidgetGridStore): WidgetGridEngine {
+  const engine = (store as { [ENGINE]?: WidgetGridEngine })[ENGINE];
+  if (!engine) throw new Error('WidgetGrid: `store` takes what `useWidgetGrid` returns');
+  return engine;
 }
 
 /** A declared item, as its component registers it. */
@@ -137,6 +155,8 @@ export interface EngineState extends Saved {
   /** Where the gallery wants the preview of each widget */
   slots: Readonly<Record<string, HTMLElement>>;
   message: string;
+  /** What is said, and what the gallery has written on it */
+  labels: WidgetGridLabels;
 }
 
 /** What draws the grid: told before and after every change that moves a tile. */
@@ -148,10 +168,13 @@ export interface EngineView {
   /** The next tile with this id comes from there */
   arrive: (id: string, from: DOMRect) => void;
   /** The focus of a tile that goes is for the one in its place */
-  passFocus: (from: string, to: string | null) => void;
+  passFocus: (from: string, to: string | null, always: boolean) => void;
   /** The edit mode is about to change: the focus, if it is here, has to find its place again */
   holdFocus: () => void;
 }
+
+/** No tile in hand. */
+const IDLE = { held: null, draft: null, outside: false };
 
 const HISTORY = 50;
 /** How long a tile on its way out stays on the page: its animation, and a little more. */
@@ -192,7 +215,6 @@ const sameSaved = (a: Saved, b: Saved) =>
  */
 export class WidgetGridEngine {
   state: EngineState;
-  labels: WidgetGridLabels = DEFAULT_LABELS;
   view: EngineView | null = null;
   /** The galleries on the page: a tile let go over one of them is removed */
   readonly galleries = new Set<HTMLElement>();
@@ -205,8 +227,10 @@ export class WidgetGridEngine {
   private history: History = { past: [], future: [] };
   /** What a controlled parent was told last, and the history once it takes it */
   private asked: { saved: Saved; history: History; waiting: boolean } | null = null;
-  private shown: Omit<WidgetGridStore, 'engine'> | null = null;
+  private shown: WidgetGridStore | null = null;
   private stale = true;
+  /** The tiles on screen and their cells, until something changes: every tile asks for them */
+  private seen: { tiles: WidgetGridLayout; cells: Map<string, Cell> | null } | null = null;
 
   constructor(options: WidgetGridOptions) {
     this.options = options;
@@ -228,6 +252,7 @@ export class WidgetGridEngine {
       gestures: null,
       slots: {},
       message: '',
+      labels: DEFAULT_LABELS,
     };
     this.initial = {
       layout: options.defaultLayout ? clean(options.defaultLayout) : this.state.layout,
@@ -242,7 +267,9 @@ export class WidgetGridEngine {
     };
   };
 
-  getState = () => this.state;
+  private get labels() {
+    return this.state.labels;
+  }
 
   private set(change: Partial<EngineState>, moves = false) {
     if (moves) {
@@ -251,6 +278,7 @@ export class WidgetGridEngine {
     }
     this.state = { ...this.state, ...change };
     this.stale = true;
+    this.seen = null;
     this.listeners.forEach((listener) => listener());
   }
 
@@ -273,7 +301,7 @@ export class WidgetGridEngine {
       const answers = asked && (asked.waiting || sameSaved(saved, asked.saved));
       this.history = answers ? asked.history : { past: [], future: [] };
       this.asked = null;
-      Object.assign(change, saved, { draft: null, held: null, outside: false });
+      Object.assign(change, saved, IDLE);
       moves = true;
     }
 
@@ -291,6 +319,7 @@ export class WidgetGridEngine {
   register(entry: ItemEntry) {
     const before = this.items.get(entry.id);
     this.items.set(entry.id, entry);
+    this.seen = null;
     if (!before || before.label !== entry.label || before.w !== entry.w || before.h !== entry.h) {
       this.set({ declared: this.state.declared + 1 });
     }
@@ -329,10 +358,12 @@ export class WidgetGridEngine {
     };
   }
 
+  setLabels(labels: WidgetGridLabels) {
+    if (labels !== this.state.labels) this.set({ labels });
+  }
+
   setMetrics(metrics: Metrics) {
-    const before = this.state.metrics;
-    const keys = Object.keys(metrics) as (keyof Metrics)[];
-    if (!before || keys.some((key) => before[key] !== metrics[key])) this.set({ metrics });
+    if (!shallowEqual(this.state.metrics, metrics)) this.set({ metrics });
   }
 
   /** Where a gallery shows the preview of a widget, which the widget itself draws there. */
@@ -356,52 +387,85 @@ export class WidgetGridEngine {
     });
   }
 
+  private written(): WidgetGridLayout {
+    return this.declared().map(({ id, w, h }) => ({ id, w, h }));
+  }
+
   private own() {
     return this.state.level in this.state.layouts;
   }
 
-  /** The saved layout for this width, with the entries whose item is not declared. */
+  /** What is saved for a width of `cols`: its own layout or the shared one, null for no layout yet. */
+  private savedAt(level: string): WidgetGridLayout | null {
+    return this.state.layouts[level] ?? this.state.layout;
+  }
+
+  /** What is saved for this width, with the entries whose item is not declared. */
   private saved(): WidgetGridLayout {
-    const { layout, layouts, level } = this.state;
-    if (this.own()) return layouts[level];
-    return layout ?? this.declared().map(({ id, w, h }) => ({ id, w, h }));
+    return this.savedAt(this.state.level) ?? this.written();
   }
 
   private visible(layout: WidgetGridLayout) {
     return layout.filter(({ id }) => this.items.has(id));
   }
 
-  /** The layout of every width of `cols` that has its own, and the one of the others. */
+  /** What a width of `cols` shows: with a tile in hand, the draft for the one on screen. */
   layoutAt(level: string): WidgetGridLayout | null {
-    const { draft, layout, layouts } = this.state;
-    return (level === this.state.level && draft) || layouts[level] || layout;
+    return (level === this.state.level && this.state.draft) || this.savedAt(level);
   }
 
   /** The order the page is written in, null when it is the one of the code. It reads the same on the server. */
   order(): string[] | null {
-    return (this.state.layouts[this.state.level] ?? this.state.layout)?.map(({ id }) => id) ?? null;
+    return this.savedAt(this.state.level)?.map(({ id }) => id) ?? null;
+  }
+
+  /** The children are in another order, which is the one of the tiles when there is no layout. */
+  reordered() {
+    if (!this.order()) this.set({ declared: this.state.declared + 1 });
   }
 
   /** The tiles on screen, in order. */
   current(): WidgetGridLayout {
-    return this.visible(this.state.draft ?? this.saved());
+    this.seen ??= { tiles: this.visible(this.state.draft ?? this.saved()), cells: null };
+    return this.seen.tiles;
+  }
+
+  private cells(): Map<string, Cell> {
+    const tiles = this.current();
+    return (this.seen!.cells ??= pack(tiles, this.state.cols));
   }
 
   has(id: string) {
     return this.current().some((item) => item.id === id);
   }
 
+  /** On the page as a tile: at this width or at another one, where the style sheet shows it. */
+  isTile(id: string) {
+    const { layout, layouts, draft, held, leaving } = this.state;
+    return (
+      (!layout && !draft) ||
+      held?.id === id ||
+      leaving.includes(id) ||
+      [layout, draft, ...Object.values(layouts)].some((list) => list?.some((it) => it.id === id))
+    );
+  }
+
+  /** Nothing on the grid at this width. Before the items are there, what the layout says. */
+  isEmpty() {
+    return (this.state.declared ? this.current() : this.order())?.length === 0;
+  }
+
   available(): WidgetGridItemInfo[] {
     const saved = new Set(this.saved().map(({ id }) => id));
     return this.declared()
       .filter(({ id }) => !saved.has(id))
-      .map(({ id, label }) => ({ id, label }));
+      .map(({ id, label }) => ({ id, label, ...this.sizeOf(id) }));
   }
 
   /** Where a tile is, all from 1. */
   place(id: string) {
     const tiles = this.current();
-    const cell = pack(tiles, this.state.cols).get(id);
+    const cell = this.cells().get(id);
     return {
       column: (cell?.x ?? 0) + 1,
       row: (cell?.y ?? 0) + 1,
@@ -472,9 +536,7 @@ export class WidgetGridEngine {
       (layoutsChanged && options.layouts !== undefined);
 
     const change: Partial<EngineState> = {
-      held: null,
-      outside: false,
-      draft: null,
+      ...IDLE,
       leaving: this.leavingFor((this.own() && next.layouts[state.level]) || next.layout),
     };
     if (layoutChanged && options.layout === undefined) change.layout = next.layout;
@@ -501,7 +563,7 @@ export class WidgetGridEngine {
     const next = this.withHidden(tiles);
     if (sameLayout(next, this.saved())) {
       if (this.state.draft || this.state.held) {
-        this.set({ draft: null, held: null, outside: false }, true);
+        this.set(IDLE, true);
       }
       return false;
     }
@@ -521,30 +583,25 @@ export class WidgetGridEngine {
     return { past: [...this.history.past, this.now()].slice(-HISTORY), future: [] };
   }
 
-  undo = () => {
+  /** Takes the last of one side of the history, and leaves what there is now on the other. */
+  private travel(from: 'past' | 'future', done: string, nothing: string) {
     this.cancel();
-    const { past, future } = this.history;
-    if (!past.length) {
-      this.say(this.labels.nothingToUndo);
-      return;
+    const { history } = this;
+    const to = from === 'past' ? 'future' : 'past';
+    const next = history[from].at(-1);
+    if (next) {
+      const [less, more] = [history[from].slice(0, -1), [...history[to], this.now()]];
+      this.emit(
+        next,
+        from === 'past' ? { past: less, future: more } : { past: more, future: less }
+      );
     }
-    this.emit(past[past.length - 1], { past: past.slice(0, -1), future: [...future, this.now()] });
-    this.say(this.labels.undone);
-  };
+    this.say(next ? done : nothing);
+  }
 
-  redo = () => {
-    this.cancel();
-    const { past, future } = this.history;
-    if (!future.length) {
-      this.say(this.labels.nothingToRedo);
-      return;
-    }
-    this.emit(future[future.length - 1], {
-      past: [...past, this.now()],
-      future: future.slice(0, -1),
-    });
-    this.say(this.labels.redone);
-  };
+  undo = () => this.travel('past', this.labels.undone, this.labels.nothingToUndo);
+
+  redo = () => this.travel('future', this.labels.redone, this.labels.nothingToRedo);
 
   reset = () => {
     this.cancel();
@@ -575,16 +632,23 @@ export class WidgetGridEngine {
     this.add(id);
   }
 
-  remove = (id: string) => {
+  remove = (id: string) => this.take(id, false);
+
+  /** The user removes it, by badge, by key or over the gallery: the focus goes to the next tile. */
+  discard(id: string) {
+    this.take(id, true);
+  }
+
+  private take(id: string, byUser: boolean) {
     if (this.state.held?.id !== id) this.cancel();
     const tiles = this.visible(this.saved());
     const index = tiles.findIndex((item) => item.id === id);
     if (index < 0) return;
     const rest = tiles.filter((item) => item.id !== id);
     this.commit(rest);
-    this.view?.passFocus(id, rest[Math.min(index, rest.length - 1)]?.id ?? null);
+    this.view?.passFocus(id, rest[Math.min(index, rest.length - 1)]?.id ?? null, byUser);
     this.say(this.labels.removed(this.label(id), this.galleries.size > 0));
-  };
+  }
 
   move = (id: string, index: number) => {
     this.cancel();
@@ -638,7 +702,7 @@ export class WidgetGridEngine {
     const { id, isNew, kind } = held;
     if (outside) {
       if (isNew) this.cancel();
-      else this.remove(id);
+      else this.discard(id);
       return;
     }
     this.commit(this.visible(draft));
@@ -656,15 +720,7 @@ export class WidgetGridEngine {
   cancel(announce = false) {
     const { held } = this.state;
     if (!held) return;
-    this.set(
-      {
-        held: null,
-        draft: null,
-        outside: false,
-        ...(held.isNew ? { leaving: this.leave([held.id]) } : null),
-      },
-      true
-    );
+    this.set({ ...IDLE, ...(held.isNew && { leaving: this.leave([held.id]) }) }, true);
     if (announce) this.say(this.labels.cancelled(this.label(held.id)));
   }
 
@@ -768,13 +824,14 @@ export class WidgetGridEngine {
   /* ---- What the app sees ---- */
 
   /** The same object until something the app can see has changed: a drag does not render it. */
-  show = (): Omit<WidgetGridStore, 'engine'> => {
+  show = (): WidgetGridStore => {
     const { shown, state, history } = this;
     if (shown && !this.stale) return shown;
     this.stale = false;
     const next = {
-      layout: this.visible(this.saved()),
+      layout: state.layout ?? this.written(),
       layouts: state.layouts,
+      tiles: this.visible(this.saved()),
       editing: state.editing,
       available: this.available(),
       canUndo: history.past.length > 0,
@@ -783,14 +840,13 @@ export class WidgetGridEngine {
     const same =
       shown &&
       sameLayout(shown.layout, next.layout) &&
+      sameLayout(shown.tiles, next.tiles) &&
+      sameLayout(shown.available, next.available) &&
       shown.layouts === next.layouts &&
       shown.editing === next.editing &&
       shown.canUndo === next.canUndo &&
       shown.canRedo === next.canRedo &&
-      shown.available.length === next.available.length &&
-      shown.available.every(
-        ({ id, label }, i) => next.available[i].id === id && next.available[i].label === label
-      );
+      shown.available.every(({ label }, i) => label === next.available[i].label);
     if (same) return shown;
     this.shown = {
       ...next,
