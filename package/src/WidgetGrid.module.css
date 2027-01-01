@@ -13,6 +13,7 @@
   --_lift: 0 24px 44px rgba(0, 0, 0, 0.24), 0 4px 10px rgba(0, 0, 0, 0.12);
   --_pill: var(--mantine-color-dark-9);
   --_pill-ink: var(--mantine-color-white);
+  --_quiet: var(--mantine-color-gray-7);
   --_radius: var(--widget-grid-radius, var(--mantine-radius-lg));
   --_padding: var(--widget-grid-padding, var(--mantine-spacing-md));
 
@@ -27,6 +28,7 @@
     --_badge: var(--mantine-color-dark-3);
     --_badge-ink: var(--mantine-color-white);
     --_arc: var(--mantine-color-dark-2);
+    --_quiet: var(--mantine-color-dark-1);
     --_lift:
       0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 44px rgba(0, 0, 0, 0.6),
       0 4px 10px rgba(0, 0, 0, 0.4);
@@ -526,7 +528,7 @@
   place-items: center;
   border: 1.5px dashed color-mix(in srgb, var(--mantine-color-text) 30%, transparent);
   border-radius: var(--_radius);
-  color: var(--mantine-color-dimmed);
+  color: var(--_quiet);
   font-size: var(--mantine-font-size-sm);
 }
 
