@@ -166,7 +166,8 @@ export class Gestures {
     } else if (
       this.options().longPress &&
       engine.canStart() &&
-      !target.closest(CONTROLS)?.closest('[data-widget-grid-item]')
+      !target.closest(CONTROLS)?.closest('[data-widget-grid-item]') &&
+      !onScrollbar(event, target)
     ) {
       this.start(event, { id, kind: 'move', source: null, starts: true });
     }
@@ -476,6 +477,17 @@ function scrollParents(element: Element): Element[] {
   return result;
 }
 
+/** The bar of something that scrolls: dragging it moves no pointer that the page hears of. */
+function onScrollbar({ clientX, clientY }: PointerEvent, target: Element) {
+  const { clientWidth, clientHeight, scrollWidth, scrollHeight, clientLeft, clientTop } = target;
+  if (scrollWidth <= clientWidth && scrollHeight <= clientHeight) return false;
+  const rect = target.getBoundingClientRect();
+  const scale = rect.width / (target as HTMLElement).offsetWidth || 1;
+  const x = (clientX - rect.left) / scale - clientLeft;
+  const y = (clientY - rect.top) / scale - clientTop;
+  return x < 0 || x > clientWidth || y < 0 || y > clientHeight;
+}
+
 /** Near an edge the nearest parent that can still go that way scrolls, faster the nearer. */
 function scrollBy(scrollers: Element[], { x, y, rest }: Drag, seconds: number) {
   const pull = (position: number, from: number, to: number) => {
@@ -504,8 +516,7 @@ function scrollBy(scrollers: Element[], { x, y, rest }: Drag, seconds: number) {
     const [left, top] = [Math.trunc(rest.x), Math.trunc(rest.y)];
     rest.x -= left;
     rest.y -= top;
-    if (left) scroller.scrollLeft += left;
-    if (top) scroller.scrollTop += top;
+    if (left || top) scroller.scrollBy({ left, top, behavior: 'instant' });
     if (scroller.scrollLeft !== before.left || scroller.scrollTop !== before.top) return;
   }
 }

@@ -47,6 +47,8 @@ export interface WidgetGridLabels {
   added: (label: string, place: Place) => string;
   undone: string;
   redone: string;
+  /** Back to the layout of the start */
+  reset: string;
   nothingToUndo: string;
   nothingToRedo: string;
 
@@ -86,6 +88,7 @@ export const DEFAULT_LABELS: WidgetGridLabels = {
   added: (label, place) => `${label} added, ${at(place)}.`,
   undone: 'Undone.',
   redone: 'Redone.',
+  reset: 'Back to the first layout.',
   nothingToUndo: 'Nothing to undo.',
   nothingToRedo: 'Nothing to redo.',
 

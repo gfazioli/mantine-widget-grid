@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import { act, fireEvent, render as testingRender } from '@testing-library/react';
-import React, { createRef, useState } from 'react';
+import React, { createRef, useEffect, useState } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import {
   useWidgetGrid,
@@ -169,6 +169,53 @@ describe('the layout', () => {
     expect(store.tiles.map(({ id }) => id)).toEqual(['c', 'a', 'b']);
   });
 
+  const Wrapped = ({ widget }: { widget: string }) => <WidgetGrid.Item id={widget} />;
+  const inPage = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-widget-grid-item]')]
+      .map((element) => element.dataset.widgetGridItem)
+      .join('');
+
+  it('writes the page in the order of the layout, whatever the items are wrapped in', () => {
+    setup(
+      { defaultLayout: [LAYOUT[2], LAYOUT[1], LAYOUT[0]] },
+      {
+        children: (
+          <>
+            <Wrapped widget="a" />
+            <>
+              <WidgetGrid.Item id="b" />
+              <Wrapped widget="c" />
+            </>
+          </>
+        ),
+      }
+    );
+    expect(inPage()).toBe('cba');
+  });
+
+  it('keeps every widget mounted when a grid with no layout gets one', () => {
+    const mounted = jest.fn();
+    function Widget() {
+      useEffect(() => {
+        mounted();
+      }, []);
+      return <input />;
+    }
+    const { store } = setup(
+      { defaultLayout: undefined },
+      {
+        children: [...'abc'].map((id) => (
+          <WidgetGrid.Item key={id} id={id}>
+            <Widget />
+          </WidgetGrid.Item>
+        )),
+      }
+    );
+    act(() => store.current.move('c', 0));
+    expect(inPage()).toBe('cab');
+    expect(mounted).toHaveBeenCalledTimes(3);
+  });
+
   it('takes as a store only what the hook returns', () => {
     const store = {} as WidgetGridStore;
     const render = () =>
@@ -276,7 +323,97 @@ describe('the store', () => {
   });
 });
 
+describe('a grid that starts with no layout', () => {
+  const sized = (id: string) =>
+    ({ a: LAYOUT[0], b: LAYOUT[1], c: LAYOUT[2], d: { id: 'd', w: 2, h: 2 } })[id]!;
+
+  it('goes back to the order of the code, and tells the app of it', () => {
+    const onLayoutChange = jest.fn();
+    const { store, order } = setup({ defaultLayout: undefined, onLayoutChange });
+    act(() => store.current.move('c', 0));
+    act(() => store.current.undo());
+    expect(order()).toBe('abcd');
+    expect(onLayoutChange).toHaveBeenLastCalledWith([...'abcd'].map(sized));
+    act(() => store.current.redo());
+    act(() => store.current.reset());
+    expect(order()).toBe('abcd');
+    expect(onLayoutChange).toHaveBeenCalledTimes(4);
+  });
+
+  it('does so in the state of the app, which starts undefined', () => {
+    let store!: WidgetGridStore;
+    function App() {
+      const [layout, setLayout] = useState<WidgetGridLayout>();
+      store = useWidgetGrid({ layout, onLayoutChange: setLayout });
+      return <WidgetGrid store={store}>{items}</WidgetGrid>;
+    }
+    testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    const order = () => store.tiles.map(({ id }) => id).join('');
+    act(() => store.move('c', 0));
+    act(() => store.remove('b'));
+    expect(order()).toBe('cad');
+    act(() => store.undo());
+    act(() => store.undo());
+    expect([order(), store.canUndo]).toEqual(['abcd', false]);
+    act(() => store.move('d', 0));
+    act(() => store.reset());
+    expect(order()).toBe('abcd');
+  });
+});
+
 describe('a controlled layout', () => {
+  it('keeps a tile the app does not let go, and says nothing of it', () => {
+    const { store, tile, order, said, edit } = setup({ layout: LAYOUT, onLayoutChange: () => {} });
+    edit();
+    act(() => store.current.remove('b'));
+    expect(tile('b')).toHaveAttribute('data-leaving');
+    act(() => jest.advanceTimersByTime(20));
+    expect(order()).toBe('abc');
+    expect(tile('b')).not.toHaveAttribute('data-leaving');
+    expect(said()).not.toContain('removed');
+    act(() => jest.runAllTimers());
+    expect(tile('b')).toBeInTheDocument();
+  });
+
+  it('makes two changes in a row, and undoes them one by one', () => {
+    let store!: WidgetGridStore;
+    const onLayoutChange = jest.fn();
+    function App() {
+      const [layout, setLayout] = useState(LAYOUT);
+      store = useWidgetGrid({
+        layout,
+        onLayoutChange: (next) => {
+          onLayoutChange(next);
+          setLayout(next);
+        },
+      });
+      return <WidgetGrid store={store}>{items}</WidgetGrid>;
+    }
+    testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    act(() => {
+      store.remove('a');
+      store.remove('b');
+    });
+    expect(onLayoutChange).toHaveBeenLastCalledWith([LAYOUT[2]]);
+    expect(store.tiles).toEqual([LAYOUT[2]]);
+    act(() => store.undo());
+    expect(store.tiles).toEqual([LAYOUT[1], LAYOUT[2]]);
+    act(() => store.undo());
+    expect(store.tiles).toEqual(LAYOUT);
+  });
+
+  it('says when the app starts and ends the edit mode', () => {
+    const { said, update } = setup({ editing: false, onEditingChange: () => {} });
+    update({ editing: true, onEditingChange: () => {} });
+    expect(said()).toBe('Editing, 3 widgets. Press Space to pick one up.');
+    update({ editing: false, onEditingChange: () => {} });
+    expect(said()).toBe('Editing finished.');
+  });
+
   it('follows the app', () => {
     const onLayoutChange = jest.fn();
     const { store, order, update } = setup({ layout: LAYOUT, onLayoutChange });
@@ -334,6 +471,22 @@ describe('a layout of its own for a width', () => {
     expect(onLayoutChange).not.toHaveBeenCalled();
     expect(store.current.layout).toEqual(LAYOUT);
     expect(store.current.layouts).toEqual({ base: store.current.tiles });
+  });
+
+  it('leaves the order of the code to the widths that have no layout', () => {
+    const { tile } = setup(
+      { defaultLayout: undefined, defaultLayouts: { base: [LAYOUT[2], LAYOUT[0]] } },
+      { cols: { base: 2, '600px': 4 } }
+    );
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+    const wide = (id: string) => {
+      const name = [...tile(id)!.classList].find((it) => css.includes(`.${it}`))!;
+      const block = css.slice(
+        css.indexOf('600px', css.lastIndexOf(`@container`, css.lastIndexOf(name) - 1))
+      );
+      return block.match(/--widget-grid-order:\s*(\d+)/)?.[1];
+    };
+    expect([...'abcd'].map(wide)).toEqual(['0', '1', '2', '3']);
   });
 
   it('draws in the gallery a widget that is only on the grid of another width', () => {
@@ -463,6 +616,25 @@ describe('the store', () => {
     focus('b');
     act(() => store.current.remove('b'));
     expect(tile('c')).toHaveFocus();
+  });
+
+  it('gives the focus of a widget that removes itself to the next one', () => {
+    const { store, getByText } = setup(
+      {},
+      {
+        children: [...'abc'].map((id) => (
+          <WidgetGrid.Item key={id} id={id}>
+            <button type="button" onClick={() => store.current.remove(id)}>
+              Remove {id}
+            </button>
+          </WidgetGrid.Item>
+        )),
+      }
+    );
+    const button = getByText('Remove a');
+    button.focus();
+    fireEvent.click(button);
+    expect(getByText('Remove b')).toHaveFocus();
   });
 });
 
@@ -681,6 +853,20 @@ describe('the page', () => {
       </WidgetGrid>
     </MantineProvider>
   );
+
+  it('has its own words in the HTML of the server', () => {
+    function App() {
+      const store = useWidgetGrid();
+      return (
+        <MantineProvider>
+          <WidgetGrid store={store} labels={{ gallery: 'Galleria' }} />
+          <WidgetGrid.Gallery store={store} />
+        </MantineProvider>
+      );
+    }
+    const html = renderToString(<App />);
+    expect(html).toContain('aria-label="Galleria"');
+  });
 
   it('has the widgets in their places before any script, and wakes up without a warning', () => {
     const html = renderToString(page);

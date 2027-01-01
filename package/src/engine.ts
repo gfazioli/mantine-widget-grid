@@ -103,9 +103,12 @@ export interface ItemEntry extends WidgetGridLimits {
   h: number;
   resizable: boolean;
   removable: boolean;
-  /** Something in the DOM for every item, on the grid or not: what gives the declared order */
-  anchor: () => Node | null;
+  /** The place in the code of the child of the grid it comes from: what gives the declared order */
+  slot: number;
 }
+
+/** What of an item changes the layout, or what is said of it. */
+const pick = ({ label, w, h, slot }: ItemEntry) => ({ label, w, h, slot });
 
 export type HoldKind = 'move' | 'resize';
 
@@ -128,6 +131,16 @@ interface Saved {
 interface History {
   past: Saved[];
   future: Saved[];
+}
+
+/** A change a controlled parent was told of. */
+interface Asked {
+  saved: Saved;
+  history: History;
+  /** It may still answer before the next frame: until then the change is as good as made */
+  waiting: boolean;
+  /** What to say once it has taken the change */
+  message: string | null;
 }
 
 export interface EngineState extends Saved {
@@ -168,7 +181,7 @@ export interface EngineView {
   /** The next tile with this id comes from there */
   arrive: (id: string, from: DOMRect) => void;
   /** The focus of a tile that goes is for the one in its place */
-  passFocus: (from: string, to: string | null, always: boolean) => void;
+  passFocus: (from: string, to: string | null, byUser: boolean) => void;
   /** The edit mode is about to change: the focus, if it is here, has to find its place again */
   holdFocus: () => void;
 }
@@ -226,7 +239,7 @@ export class WidgetGridEngine {
   private readonly listeners = new Set<() => void>();
   private history: History = { past: [], future: [] };
   /** What a controlled parent was told last, and the history once it takes it */
-  private asked: { saved: Saved; history: History; waiting: boolean } | null = null;
+  private asked: Asked | null = null;
   private shown: WidgetGridStore | null = null;
   private stale = true;
   /** The tiles on screen and their cells, until something changes: every tile asks for them */
@@ -279,6 +292,11 @@ export class WidgetGridEngine {
     this.state = { ...this.state, ...change };
     this.stale = true;
     this.seen = null;
+    // One that is back while it was going, by an undo or because the app did not let it go.
+    const { leaving } = this.state;
+    if (leaving.some((id) => this.has(id))) {
+      this.state.leaving = leaving.filter((id) => !this.has(id));
+    }
     this.listeners.forEach((listener) => listener());
   }
 
@@ -294,12 +312,14 @@ export class WidgetGridEngine {
     };
     const change: Partial<EngineState> = {};
     let moves = false;
+    let message: string | null = null;
 
     if (!sameSaved(saved, state)) {
       // An answer, maybe with a correction, or late; anything else is another layout, with no past.
       const { asked } = this;
       const answers = asked && (asked.waiting || sameSaved(saved, asked.saved));
       this.history = answers ? asked.history : { past: [], future: [] };
+      message = answers ? asked.message : null;
       this.asked = null;
       Object.assign(change, saved, IDLE);
       moves = true;
@@ -312,15 +332,17 @@ export class WidgetGridEngine {
       }
       this.view?.holdFocus();
       change.editing = options.editing;
+      message = this.saidOf(options.editing);
     }
     if (Object.keys(change).length) this.set(change, moves);
+    if (message) this.say(message);
   }
 
   register(entry: ItemEntry) {
     const before = this.items.get(entry.id);
     this.items.set(entry.id, entry);
     this.seen = null;
-    if (!before || before.label !== entry.label || before.w !== entry.w || before.h !== entry.h) {
+    if (!before || !shallowEqual(pick(entry), pick(before))) {
       this.set({ declared: this.state.declared + 1 });
     }
   }
@@ -358,6 +380,11 @@ export class WidgetGridEngine {
     };
   }
 
+  /** The words of the first render, which a server writes too. */
+  startWith(labels: WidgetGridLabels) {
+    this.state = { ...this.state, labels };
+  }
+
   setLabels(labels: WidgetGridLabels) {
     if (labels !== this.state.labels) this.set({ labels });
   }
@@ -378,26 +405,39 @@ export class WidgetGridEngine {
 
   /* ---- What is on the grid ---- */
 
-  /** The declared items in the order of the page, for a grid with no layout yet. */
+  /** The declared items in the order of the code. Those of one child are in the order they came. */
   private declared(): ItemEntry[] {
-    return [...this.items.values()].sort((a, b) => {
-      const [from, to] = [a.anchor(), b.anchor()];
-      if (!from || !to) return 0;
-      return from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
-    });
+    return [...this.items.values()].sort((a, b) => a.slot - b.slot);
   }
 
+  /** The layout of a grid that has none yet. */
   private written(): WidgetGridLayout {
     return this.declared().map(({ id, w, h }) => ({ id, w, h }));
   }
 
+  /** The items of each child of the grid. */
+  slots(): Map<number, string[]> {
+    const slots = new Map<number, string[]>();
+    this.items.forEach(({ id, slot }) => slots.set(slot, [...(slots.get(slot) ?? []), id]));
+    return slots;
+  }
+
+  /** What is saved, or about to be: two changes in a row are both kept. */
+  private get base(): Saved {
+    return this.asked?.waiting ? this.asked.saved : this.state;
+  }
+
+  private get log(): History {
+    return this.asked?.waiting ? this.asked.history : this.history;
+  }
+
   private own() {
-    return this.state.level in this.state.layouts;
+    return this.state.level in this.base.layouts;
   }
 
   /** What is saved for a width of `cols`: its own layout or the shared one, null for no layout yet. */
   private savedAt(level: string): WidgetGridLayout | null {
-    return this.state.layouts[level] ?? this.state.layout;
+    return this.base.layouts[level] ?? this.base.layout;
   }
 
   /** What is saved for this width, with the entries whose item is not declared. */
@@ -417,11 +457,6 @@ export class WidgetGridEngine {
   /** The order the page is written in, null when it is the one of the code. It reads the same on the server. */
   order(): string[] | null {
     return this.savedAt(this.state.level)?.map(({ id }) => id) ?? null;
-  }
-
-  /** The children are in another order, which is the one of the tiles when there is no layout. */
-  reordered() {
-    if (!this.order()) this.set({ declared: this.state.declared + 1 });
   }
 
   /** The tiles on screen, in order. */
@@ -492,6 +527,10 @@ export class WidgetGridEngine {
   }
 
   say(message: string) {
+    if (this.asked?.waiting) {
+      this.asked.message = message;
+      return;
+    }
     // The same words twice in a row are read once: a space that is not seen makes them new.
     this.set({ message: message === this.state.message ? `${message}\u00a0` : message });
   }
@@ -504,18 +543,18 @@ export class WidgetGridEngine {
     const result = [...next];
     saved.forEach((entry, i) => {
       if (this.items.has(entry.id)) return;
-      const before = saved[i - 1];
+      const before = saved.slice(0, i).findLast(({ id }) => result.some((it) => it.id === id));
       result.splice(before ? result.findIndex(({ id }) => id === before.id) + 1 : 0, 0, entry);
     });
     return result;
   }
 
   /** The tiles that go with this change: each keeps the size it had, for when it comes back. */
-  private leavingFor(next: WidgetGridLayout | null) {
-    const stays = new Set(next?.map(({ id }) => id) ?? this.items.keys());
+  private leavingFor(next: WidgetGridLayout) {
+    const stays = new Set(next.map(({ id }) => id));
     const gone = this.visible(this.saved()).filter(({ id }) => !stays.has(id));
     gone.forEach(({ id, w, h }) => this.sizes.set(id, { w, h }));
-    return this.leave(gone.map(({ id }) => id)).filter((id) => !stays.has(id));
+    return this.leave(gone.map(({ id }) => id));
   }
 
   private leave(ids: string[]) {
@@ -529,22 +568,23 @@ export class WidgetGridEngine {
 
   private emit(next: Saved, history: History) {
     const { state, options } = this;
-    const layoutChanged = !sameLayout(next.layout, state.layout);
-    const layoutsChanged = !sameLayouts(next.layouts, state.layouts);
+    const before = this.now();
+    const layout = next.layout ?? this.written();
+    const layoutChanged = !sameLayout(layout, before.layout);
+    const layoutsChanged = !sameLayouts(next.layouts, before.layouts);
     const asks =
+      this.asked?.waiting ||
       (layoutChanged && options.layout !== undefined) ||
       (layoutsChanged && options.layouts !== undefined);
 
-    const change: Partial<EngineState> = {
-      ...IDLE,
-      leaving: this.leavingFor((this.own() && next.layouts[state.level]) || next.layout),
-    };
-    if (layoutChanged && options.layout === undefined) change.layout = next.layout;
+    const shown = (this.own() && next.layouts[state.level]) || layout;
+    const change: Partial<EngineState> = { ...IDLE, leaving: this.leavingFor(shown) };
+    if (layoutChanged && options.layout === undefined) change.layout = layout;
     if (layoutsChanged && options.layouts === undefined) change.layouts = next.layouts;
     if (asks) {
       // A controlled grid keeps showing the change until the app has had the time to take it.
-      change.draft = this.own() ? next.layouts[state.level] : next.layout;
-      const asked = { saved: next, history, waiting: true };
+      change.draft = shown;
+      const asked: Asked = { saved: next, history, waiting: true, message: null };
       this.asked = asked;
       requestAnimationFrame(() => {
         asked.waiting = false;
@@ -554,12 +594,13 @@ export class WidgetGridEngine {
       this.history = history;
     }
     this.set(change, true);
-    if (layoutChanged) options.onLayoutChange?.(next.layout ?? this.saved());
+    if (layoutChanged) options.onLayoutChange?.(layout);
     if (layoutsChanged) options.onLayoutsChange?.(next.layouts);
   }
 
   private commit(tiles: WidgetGridLayout): boolean {
-    const { layout, layouts, level } = this.state;
+    const { layout, layouts } = this.base;
+    const { level } = this.state;
     const next = this.withHidden(tiles);
     if (sameLayout(next, this.saved())) {
       if (this.state.draft || this.state.held) {
@@ -574,19 +615,20 @@ export class WidgetGridEngine {
     return true;
   }
 
+  /** With no layout yet, the one it stands for: an undo has to have something to go back to. */
   private now(): Saved {
-    return { layout: this.state.layout, layouts: this.state.layouts };
+    return { layout: this.base.layout ?? this.written(), layouts: this.base.layouts };
   }
 
   /** The history once a new change is saved. */
   private extended(): History {
-    return { past: [...this.history.past, this.now()].slice(-HISTORY), future: [] };
+    return { past: [...this.log.past, this.now()].slice(-HISTORY), future: [] };
   }
 
   /** Takes the last of one side of the history, and leaves what there is now on the other. */
   private travel(from: 'past' | 'future', done: string, nothing: string) {
     this.cancel();
-    const { history } = this;
+    const history = this.log;
     const to = from === 'past' ? 'future' : 'past';
     const next = history[from].at(-1);
     if (next) {
@@ -605,7 +647,10 @@ export class WidgetGridEngine {
 
   reset = () => {
     this.cancel();
-    if (!sameSaved(this.initial, this.now())) this.emit(this.initial, this.extended());
+    const first = { ...this.initial, layout: this.initial.layout ?? this.written() };
+    if (sameSaved(first, this.now())) return;
+    this.emit(first, this.extended());
+    this.say(this.labels.reset);
   };
 
   /** The size an item comes back with. */
@@ -652,12 +697,14 @@ export class WidgetGridEngine {
 
   move = (id: string, index: number) => {
     this.cancel();
-    if (this.has(id)) this.commit(moveTo(this.current(), id, index));
+    if (!this.has(id) || !this.commit(moveTo(this.current(), id, index))) return;
+    this.say(this.labels.dropped(this.label(id), this.place(id)));
   };
 
   resize = (id: string, size: { w?: number; h?: number }) => {
     this.cancel();
-    if (this.has(id)) this.commit(this.sized(id, size));
+    if (!this.has(id) || !this.commit(this.sized(id, size))) return;
+    this.say(this.labels.resized(this.label(id), this.sizeSeen(id)));
   };
 
   /** The layout with the tile at another size: a side the caller does not change keeps what is saved. */
@@ -814,28 +861,32 @@ export class WidgetGridEngine {
       if (!editing) this.view?.still();
       this.view?.holdFocus();
       this.set({ editing });
-      this.say(editing ? this.labels.started(this.current().length) : this.labels.ended);
+      this.say(this.saidOf(editing));
     }
     this.options.onEditingChange?.(editing);
   };
 
   toggleEditing = () => this.setEditing(!this.state.editing);
 
+  private saidOf(editing: boolean) {
+    return editing ? this.labels.started(this.current().length) : this.labels.ended;
+  }
+
   /* ---- What the app sees ---- */
 
   /** The same object until something the app can see has changed: a drag does not render it. */
   show = (): WidgetGridStore => {
-    const { shown, state, history } = this;
+    const { shown, state, log } = this;
     if (shown && !this.stale) return shown;
     this.stale = false;
     const next = {
-      layout: state.layout ?? this.written(),
-      layouts: state.layouts,
+      layout: this.base.layout ?? this.written(),
+      layouts: this.base.layouts,
       tiles: this.visible(this.saved()),
       editing: state.editing,
       available: this.available(),
-      canUndo: history.past.length > 0,
-      canRedo: history.future.length > 0,
+      canUndo: log.past.length > 0,
+      canRedo: log.future.length > 0,
     };
     const same =
       shown &&

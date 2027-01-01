@@ -10,11 +10,12 @@ import {
   type Factory,
 } from '@mantine/core';
 import { useIsomorphicEffect, useMergedRef } from '@mantine/hooks';
-import React, { useRef } from 'react';
+import React, { useContext, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { ItemEntry } from './engine';
 import type { Direction } from './layout';
 import { containerStyles } from './levels';
+import { SlotContext } from './slots';
 import { useOverflow } from './use-overflow';
 import { useEngine } from './use-widget-grid';
 import { isRtl } from './view';
@@ -115,7 +116,7 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   const props = useProps('WidgetGridItem', defaultProps, _props);
   const { id, label = id, w, h, minW, maxW, minH, maxH, resizable, removable } = props;
   const { engine } = useWidgetGridContext();
-  const anchor = useRef<HTMLTemplateElement>(null);
+  const slotIndex = useContext(SlotContext);
   const tile = useRef<HTMLDivElement>(null);
 
   const entry = useRef<ItemEntry | null>(null);
@@ -131,10 +132,10 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
       maxH,
       resizable,
       removable,
-      anchor: () => tile.current ?? anchor.current,
+      slot: slotIndex,
     };
     engine.register(entry.current);
-  }, [engine, id, label, w, h, minW, maxW, minH, maxH, resizable, removable]);
+  }, [engine, id, label, w, h, minW, maxW, minH, maxH, resizable, removable, slotIndex]);
   useIsomorphicEffect(
     () => () => {
       if (entry.current) engine.unregister(entry.current);
@@ -145,10 +146,9 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   const isTile = useEngine(engine, () => engine.isTile(id));
   const slot = useEngine(engine, () => engine.state.slots[id]);
 
-  // Off the grid it keeps its place among the children, which is the order of a grid with no layout.
   return (
     <>
-      {isTile ? <Tile {...props} tile={tile} /> : <template ref={anchor} />}
+      {isTile && <Tile {...props} tile={tile} />}
       {slot && createPortal(<Preview {...props} />, slot)}
     </>
   );
@@ -214,13 +214,15 @@ function Tile(props: TileProps) {
   const isTabStop = useEngine(engine, () => engine.state.editing && engine.tabStop() === id);
   const leaving = useEngine(engine, () => engine.state.leaving.includes(id) && !engine.has(id));
   const separate = useEngine(engine, () => Object.keys(engine.state.layouts).length > 0);
+  const slotIndex = useContext(SlotContext);
 
   /** Place in the order, columns and rows at each width: a string, so that it renders only when it changes. */
   const places = useEngine(engine, () =>
     (separate ? levels.map(({ key }) => key) : [engine.state.level])
       .map((key) => {
         const list = engine.layoutAt(key);
-        if (!list) return `,${w},${h}`;
+        // The page may be in the order of another width
+        if (!list) return `${separate ? slotIndex : ''},${w},${h}`;
         const index = list.findIndex((it) => it.id === id);
         return index < 0 ? '' : `${index},${list[index].w},${list[index].h}`;
       })
@@ -259,7 +261,7 @@ function Tile(props: TileProps) {
     [view, id]
   );
 
-  // Set here and not rendered: React 18 does not know it, and with no script the widgets must work.
+  // Set here and not rendered: with no script the widgets must work.
   useIsomorphicEffect(() => {
     const element = content.current!;
     // What has the focus inside gives it to the tile, or the keys would be lost.
@@ -330,8 +332,10 @@ function Tile(props: TileProps) {
         // Escape is for the tile: a Modal around the grid stays open
         data-mantine-stop-propagation={editing || undefined}
         onKeyDown={handleKeyDown}
+        // React tells of the focus in a menu of the widget too
         onFocus={(event) => {
           onFocus?.(event);
+          view.focused = { id, element: event.target };
           if (editing && event.target === event.currentTarget) engine.setActive(id);
         }}
       >

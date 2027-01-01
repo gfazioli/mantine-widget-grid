@@ -1,7 +1,7 @@
 import { useIsomorphicEffect } from '@mantine/hooks';
 import { useState } from 'react';
 
-const FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, [tabindex]';
+export const FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, [tabindex]';
 
 /**
  * Says on the element, with `data-overflow`, at which end there is more to scroll to. Returns true
