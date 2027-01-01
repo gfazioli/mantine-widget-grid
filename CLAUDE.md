@@ -40,6 +40,7 @@ The grid is a real CSS grid, `grid-auto-flow: row dense` with an `order` on ever
 - `engine.ts`: the state outside React (`useSyncExternalStore`): layout, edit mode, the tile in hand, history, focus, what is said. During a drag only its `draft` changes, and `onLayoutChange` is called on release.
 - `gestures.ts`: pointers and touches: long press, drag, corner, taps, the gallery, scrolling at an edge.
 - `view.ts` and `motion.ts`: springs. A cell never moves: its `mover` is drawn at an offset from it that goes back to 0, so a scroll or a second move on the way needs no special case. The tile in hand is in the top layer (`popover="manual"`).
+- `slots.tsx`: the children one by one. Each gives its place in the code to the items in it, through a context: an item in a component of the app cannot know it, and the DOM may be in the order of another width.
 - `levels.ts`: `cols`, `gap` and `rowHeight` by width, as container queries.
 - `WidgetGrid.tsx`, `WidgetGridItem.tsx`, `WidgetGridGallery.tsx`, `use-widget-grid.ts`. A preview of the gallery is drawn by its item, through a portal: the widget is declared once.
 
@@ -72,6 +73,9 @@ The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.cs
 - New columns are on the page before the script knows: the tiles set off from the cells that were measured last, so do not measure at that point.
 - A cell on its way out or over the gallery keeps its place with `position: absolute`. With `display: none` its tile in the top layer goes too.
 - The order of the DOM follows the layout only outside the edit mode: a sort during a drag would reload an `iframe` and lose the focus.
+- `asked` is a change a controlled app was told of and has not answered. Until the next frame every read and every change goes on from it (`base`, `log`), or the second of two in a row loses the first. What it says waits for the answer.
+- An app may keep a tile it was asked to remove: whatever its exit did (`inert`, its place, a `fill: forwards`) is undone in `settle`.
+- Chromium scrolls a tile's content back to the top as it goes in and out of the top layer: `keepScroll`.
 - Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
 - In the top layer a tile loses the transforms of its parents and keeps their CSS `zoom`: its place on screen is divided by `currentCSSZoom`.
 - `tan(atan2(100cqw, 300px))` is the scale of a preview, a length over a length with no unit: `calc(100cqw / 300px)` fails in Firefox.

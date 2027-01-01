@@ -125,6 +125,8 @@ An `id` that is no longer in your code stays in the saved layout and is not draw
 
 To keep the layout in your own state pass `layout` and `onLayoutChange`, as above. To only give a start use `defaultLayout`. With neither, every item is on the grid in the order of your code. The edit mode has the same pair, `editing` and `onEditingChange`, and `defaultEditing`.
 
+With your own state you can also say no: leave `layout` as it was and the tiles go back. That is how to ask before a widget is removed.
+
 ## The store
 
 The grid has no toolbar. `useWidgetGrid` gives you what you need to make one, and you pass what it returns as `store`:
@@ -283,7 +285,7 @@ A screen reader hears every step: the tile that was picked up, its column and ro
 />
 ```
 
-Nothing needs a drag: the keyboard and the taps of the edit mode do all that a drag does.
+Nothing needs a drag: the keyboard and the taps of the edit mode do all that a drag does. Taps on the corner go up to four rows, or to the `maxH` of the widget.
 
 With reduced motion the tiles do not jiggle and are in their new place at once. `jiggle={false}` keeps the movement and stops only the jiggle.
 

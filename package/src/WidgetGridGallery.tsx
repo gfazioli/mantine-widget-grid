@@ -100,6 +100,7 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
   useEffect(() => (gestures ? gestures.addGallery(root.current!) : undefined), [gestures]);
 
   const add = (id: string, from: DOMRect, byKey: boolean) => {
+    if (!engine.state.editing && !engine.canStart()) return;
     const index = available.findIndex((item) => item.id === id);
     engine.setEditing(true);
     engine.addFrom(id, from);

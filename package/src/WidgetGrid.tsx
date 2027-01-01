@@ -31,6 +31,7 @@ import {
 import { Gestures } from './gestures';
 import { DEFAULT_LABELS, type WidgetGridLabels } from './labels';
 import { containerStyles, levelsOf, responsive, type ContainerProp } from './levels';
+import { useSlots } from './slots';
 import { useEngine, useWidgetGrid } from './use-widget-grid';
 import { GridView } from './view';
 import { WidgetGridProvider } from './WidgetGrid.context';
@@ -145,15 +146,6 @@ const varsResolver = createVarsResolver<WidgetGridFactory>((theme, { radius, pad
 const readsByPlace = () =>
   typeof CSS !== 'undefined' && !!CSS.supports?.('reading-flow', 'grid-rows');
 
-function sortChildren(children: React.ReactNode, order: string[] | null) {
-  if (!order) return children;
-  const places = new Map(order.map((id, index) => [id, index]));
-  const place = (child: React.ReactNode) =>
-    (React.isValidElement<{ id?: string }>(child) ? places.get(child.props.id ?? '') : undefined) ??
-    places.size;
-  return React.Children.toArray(children).sort((a, b) => place(a) - place(b));
-}
-
 export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const props = useProps('WidgetGrid', defaultProps, _props);
   const {
@@ -211,6 +203,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   });
   const engine = engineOf(store ?? own);
   const words = useMemo(() => ({ ...DEFAULT_LABELS, ...labels }), [labels]);
+  useState(() => engine.startWith(words));
   useIsomorphicEffect(() => engine.setLabels(words), [engine, words]);
 
   const getStyles = useStyles<WidgetGridFactory>({
@@ -241,7 +234,8 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const grid = useRef<HTMLDivElement>(null);
   const view = useMemo(() => new GridView(engine), [engine]);
   const options = useRef({ longPress: true, closeOnClickOutside: true });
-  const levels = useMemo(() => levelsOf(cols, theme), [cols, theme]);
+  // By what it says: an object written in the JSX is a new one at every render.
+  const levels = useMemo(() => levelsOf(cols, theme), [JSON.stringify(cols), theme]);
   useIsomorphicEffect(() => {
     options.current = { longPress, closeOnClickOutside };
   });
@@ -300,9 +294,12 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const written = useRef<{ order: string[] | null } | null>(null);
   if (!written.current || (!editing && !byPlace)) written.current = { order: engine.order() };
   const { order } = written.current;
-  const sorted = useMemo(() => sortChildren(children, order), [children, order?.join('\n')]);
-
-  useIsomorphicEffect(() => engine.reordered(), [engine, sorted]);
+  const declared = useEngine(engine, () => engine.state.declared);
+  const sorted = useSlots(
+    children,
+    order,
+    useMemo(() => engine.slots(), [engine, declared])
+  );
 
   useIsomorphicEffect(() => view.settle(), [view, arrangement, sorted]);
 

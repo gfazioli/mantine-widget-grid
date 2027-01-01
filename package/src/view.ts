@@ -1,6 +1,7 @@
 import type { EngineView, HoldKind, WidgetGridEngine } from './engine';
 import type { Metrics } from './layout';
 import { DROP, FLOW, SIZE, Spring } from './motion';
+import { FOCUSABLE } from './use-overflow';
 
 const DRAWN = ['transform', 'width', 'height'];
 /** Where a tile on its way out stays, as the cell is no longer in the grid */
@@ -35,6 +36,7 @@ class Tile {
   drawn = false;
   /** On its way out, at a place of its own */
   placed = false;
+  exit: Animation | undefined;
   /** Where it was let go, when it has no cell to go back to */
   dropped: Box | null = null;
 
@@ -90,16 +92,25 @@ function fade({ elements }: Tile) {
   elements.mover.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 150 });
 }
 
-function exit(element: HTMLElement) {
+function exit(element: HTMLElement): Animation | undefined {
   const still = prefersReducedMotion();
   const scale = parseFloat(getComputedStyle(element).scale) || 1;
-  element.animate?.(
+  return element.animate?.(
     [
       { opacity: 1, scale },
       { opacity: 0, scale: still ? scale : scale * 0.6 },
     ],
     { duration: still ? 100 : 180, easing: 'ease-in', fill: 'forwards' }
   );
+}
+
+/** Chromium takes what is scrolled in a tile back to the top as it goes in and out of the top layer. */
+function keepScroll(element: HTMLElement, change: () => void) {
+  const scrolled = [...element.querySelectorAll('*')]
+    .filter(({ scrollTop, scrollLeft }) => scrollTop || scrollLeft)
+    .map((node) => ({ node, top: node.scrollTop, left: node.scrollLeft }));
+  change();
+  scrolled.forEach(({ node, top, left }) => node.scrollTo({ top, left, behavior: 'instant' }));
 }
 
 /** The landing place goes from one cell to the next. */
@@ -134,6 +145,8 @@ export class GridView implements EngineView {
   private ready = false;
   private pinned = false;
   private hadFocus = false;
+  /** What had the focus last in a tile, or in a menu of its widget, wherever its portal is */
+  focused: { id: string; element: Element } | null = null;
   carry: Carry | null = null;
   /** Called on every frame of a drag */
   onFrame: ((seconds: number) => void) | null = null;
@@ -166,15 +179,19 @@ export class GridView implements EngineView {
 
   focus(id: string | null) {
     const target = id === null ? this.root : this.tiles.get(id)?.elements.item;
-    target?.focus({ preventScroll: id === null || this.carry !== null });
+    const options = { preventScroll: id === null || this.carry !== null };
+    target?.focus(options);
+    if (!target || document.activeElement === target) return;
+    // Out of the edit mode a tile takes no focus: what is in it does, or else the grid.
+    target.querySelector<HTMLElement>(FOCUSABLE)?.focus(options);
+    if (!target.contains(document.activeElement)) this.root.focus({ preventScroll: true });
   }
 
-  passFocus(from: string, to: string | null, always: boolean) {
-    const { activeElement } = document;
-    const item = this.tiles.get(from)?.elements.item;
+  passFocus(from: string, to: string | null, byUser: boolean) {
     // Safari gives no focus to a button that is clicked: what the user did with one still counts.
-    const lost = always && activeElement === document.body;
-    if (lost || item?.contains(activeElement)) this.focus(to);
+    const { activeElement } = document;
+    const inside = this.focused?.id === from && this.focused.element === activeElement;
+    if (inside || (byUser && activeElement === document.body)) this.focus(to);
   }
 
   holdFocus() {
@@ -294,6 +311,8 @@ export class GridView implements EngineView {
     this.tiles.forEach((tile, id) => {
       if (!tile.placed || this.engine.state.leaving.includes(id)) return;
       PLACED.forEach((property) => tile.elements.item.style.removeProperty(property));
+      tile.elements.item.inert = false;
+      tile.exit?.cancel();
       tile.placed = false;
     });
 
@@ -363,7 +382,9 @@ export class GridView implements EngineView {
       const box = this.shown(tile, at);
       PLACED.forEach((side) => (style[side] = `${box[side]}px`));
       tile.placed = true;
-      exit(tile.elements.jiggler);
+      // A menu in it that closes now does not get the focus back.
+      tile.elements.item.inert = true;
+      tile.exit = exit(tile.elements.jiggler);
     }
     tile.dropped = null;
     tile.stop();
@@ -438,16 +459,20 @@ export class GridView implements EngineView {
     if (tile.lifted || typeof mover.showPopover !== 'function') return;
     tile.lifted = true;
     item.setAttribute('data-top', '');
-    mover.popover = 'manual';
-    mover.showPopover();
+    keepScroll(mover, () => {
+      mover.popover = 'manual';
+      mover.showPopover();
+    });
   }
 
   private land(tile: Tile) {
     if (!tile.lifted) return;
     tile.lifted = false;
     const { item, mover } = tile.elements;
-    if (mover.isConnected) mover.hidePopover();
-    mover.removeAttribute('popover');
+    keepScroll(mover, () => {
+      if (mover.isConnected) mover.hidePopover();
+      mover.removeAttribute('popover');
+    });
     item.removeAttribute('data-top');
   }
 
