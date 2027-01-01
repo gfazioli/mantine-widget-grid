@@ -1,0 +1,35 @@
+.disk {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  place-content: center;
+  place-items: center;
+  height: 100%;
+  gap: var(--mantine-spacing-sm);
+}
+
+.ring {
+  grid-column: 1 / -1;
+}
+
+.more,
+.most {
+  display: none;
+}
+
+@container widget (min-width: 200px) {
+  .ring {
+    grid-column: auto;
+  }
+
+  .more {
+    display: block;
+    justify-self: start;
+  }
+}
+
+@container widget (min-width: 200px) and (min-height: 150px) {
+  .most {
+    display: block;
+    grid-column: 1 / -1;
+  }
+}

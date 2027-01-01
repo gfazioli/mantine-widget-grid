@@ -2,9 +2,7 @@
 
 ## Project
 
-`@gfazioli/mantine-led` — This is the **GitHub template** used to bootstrap every Mantine Extensions component library. It contains a working LED component as a reference implementation. Every component repo in the ecosystem (the table in the workspace's `CLAUDE.md`) is cloned from this template and shares its structure, build pipeline, and tooling.
-
-Changes to shared files here (Shell, Footer, scripts, configs) must be propagated manually to all component repos.
+`@gfazioli/mantine-widget-grid`: `WidgetGrid`, a dashboard that its users arrange as on a phone's home screen, with its gallery and its store. Built from the `mantine-base-component` template, whose structure, build and tooling it shares.
 
 ## Commands
 
@@ -36,13 +34,14 @@ Yarn workspaces monorepo with two workspaces: `package/` (npm package) and `docs
 
 ### Package Source (`package/src/`)
 
-The LED component is the canonical reference implementation:
+The grid is a real CSS grid, `grid-auto-flow: row dense` with an `order` on every cell, so the browser packs it and a server renders it in place. The script only reads where the cells are.
 
-- `Led.tsx` — Main component using `polymorphicFactory()` with Mantine's Styles API
-- `Led.module.css` — CSS module with custom properties and data-attribute selectors
-- `Led.test.tsx` — Jest tests using `@mantine-tests/core` render helper
-- `Led.story.tsx` — Storybook stories
-- `index.ts` — Public exports (component + types)
+- `layout.ts`: `pack()`, the same first-fit packing in numbers, and what is done to a layout. It has to agree with the browser: the edit mode predicts with it.
+- `engine.ts`: the state outside React (`useSyncExternalStore`): layout, edit mode, the tile in hand, history, focus, what is said. During a drag only its `draft` changes, and `onLayoutChange` is called on release.
+- `gestures.ts`: pointers and touches: long press, drag, corner, taps, the gallery, scrolling at an edge.
+- `view.ts` and `motion.ts`: springs. A cell never moves: its `mover` is drawn at an offset from it that goes back to 0, so a scroll or a second move on the way needs no special case. The tile in hand is in the top layer (`popover="manual"`).
+- `levels.ts`: `cols`, `gap` and `rowHeight` by width, as container queries.
+- `WidgetGrid.tsx`, `WidgetGridItem.tsx`, `WidgetGridGallery.tsx`, `use-widget-grid.ts`. A preview of the gallery is drawn by its item, through a portal: the widget is declared once.
 
 ### Build Pipeline
 
@@ -60,39 +59,29 @@ Rollup bundles to dual ESM (`dist/esm/`) and CJS (`dist/cjs/`) with `'use client
 
 The `next.config.mjs` dynamically sets `basePath` from the repository field in `package/package.json`.
 
-## Component Details
+The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.css`. What the code tabs show is a copy, `_widgets.source.ts`: change both, `scripts/widgets-source.test.ts` compares them. The first demo plays once by itself (`_tour.ts`), which its code does not show.
 
-### Component Authoring Pattern
+`docgen` leaves out `variant`, `w` and `h`: `scripts/docgen.ts` puts ours back.
 
-Every component follows Mantine's Styles API pattern. Use the LED component (`package/src/Led.tsx`) as the canonical reference:
+## Traps
 
-1. **Factory type** — Define a `PolymorphicFactory` type specifying props, default element, stylesNames, variants, and CSS variables.
-2. **Props interface** — Extend `BoxProps` + your base props + `StylesApiProps<YourFactory>`.
-3. **Default props** — Declare a `defaultProps` partial object.
-4. **CSS Variables resolver** — Use `createVarsResolver<YourFactory>()` to map props to CSS custom properties.
-5. **Component body** — Use `polymorphicFactory()` with `useProps()` and `useStyles()` hooks. Render via Mantine's `Box` with `getStyles('partName')` and `mod` for data attributes.
-6. **Attach classes** — Set `Component.classes = classes` and `Component.displayName`.
-
-### CSS Modules (`Component.module.css`)
-
-- Use CSS custom properties (`--component-*`) for all dynamic values
-- Define sizes via `--component-size-{xs,sm,md,lg,xl}`
-- Use `[data-attribute]` selectors for state/variant styling
-- Animations go in `@keyframes` within the module
-
-### Exports pattern (`package/src/index.ts`)
-
-Export the component and its public types (base props, CSS variables type, factory type). Do not export internal types.
+- The long press starts on a checkbox and on a label, unlike the other drag surfaces of the fleet: a list of tasks would leave nothing to hold. The `click` after it is dropped.
+- The `touchmove` listener is there from the start and not passive. Added during the touch it is too late in Safari, and the page scrolls.
+- A frame measures everything before it writes anything, and asks for one next frame, never two: twice a frame doubled the work until the page stopped.
+- StrictMode mounts a tile twice: `view.add` finds its state again by element, or a tile stays where its movement had brought it.
+- New columns are on the page before the script knows: the tiles set off from the cells that were measured last, so do not measure at that point.
+- A cell on its way out or over the gallery keeps its place with `position: absolute`. With `display: none` its tile in the top layer goes too.
+- The order of the DOM follows the layout only outside the edit mode: a sort during a drag would reload an `iframe` and lose the focus.
+- Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
+- `tan(atan2(100cqw, 300px))` is the scale of a preview, a length over a length with no unit: `calc(100cqw / 300px)` fails in Firefox.
 
 ## Testing
 
-Jest with `jsdom` environment, `esbuild-jest` transform, CSS mocked via `identity-obj-proxy`. Component tests use `@mantine-tests/core` render helper (not directly `@testing-library/react`).
-
-Standard test coverage: renders without crashing, forwards ref, data attributes for props/variants/states.
+Jest with `jsdom`, `esbuild-jest`, CSS mocked via `identity-obj-proxy`. jsdom has no layout, no container queries and no popover: the tests cover the packing, the store, the keyboard and what is said. Gestures, springs, the gallery and RTL need a browser, and all three engines.
 
 ## Ecosystem
 
-This repo is the **template** for the Mantine Extensions ecosystem. See the workspace (the parent directory) for:
+This repo is part of the Mantine Extensions ecosystem. See the workspace (the parent directory) for:
 - Development checklist and cross-cutting patterns (compound components, responsive CSS, GitHub sync): the workspace's `.claude/rules/component-development.md`, which loads with this repo's files
 - Update packages workflow: the workspace's `fleet-maintenance` skill
 - Release process: the workspace's `/release` command

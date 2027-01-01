@@ -1,5 +1,7 @@
-import { LedStylesApi } from './Led.styles-api';
+import type { StylesApiData } from '../components/styles-api.types';
+import { WidgetGridGalleryStylesApi, WidgetGridStylesApi } from './WidgetGrid.styles-api';
 
-export const STYLES_API_DATA = {
-  Led: LedStylesApi,
+export const STYLES_API_DATA: Record<string, StylesApiData<any>> = {
+  WidgetGrid: WidgetGridStylesApi,
+  WidgetGridGallery: WidgetGridGalleryStylesApi,
 };
