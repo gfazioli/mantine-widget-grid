@@ -65,8 +65,10 @@ interface Press {
   source: HTMLElement | null;
   /** The press turns the edit mode on */
   starts: boolean;
-  /** However long it lasts, it takes nothing: it is for a button, or for the tile already in hand */
+  /** However long it lasts, it takes nothing: it is for a button */
   tapOnly: boolean;
+  /** Another tile is in hand: a finger held here takes this one if it moves, and else it is a tap */
+  armed: boolean;
   since: number;
   timer: number;
 }
@@ -132,7 +134,8 @@ export class Gestures {
   /** While a tile is in hand the page under the finger stays still, and the browser opens nothing. */
   private holdPage(element: HTMLElement, signal: AbortSignal) {
     const stop = (event: Event) => {
-      const busy = this.drag || (event.type === 'contextmenu' && this.press?.touch);
+      const { press } = this;
+      const busy = this.drag || press?.armed || (event.type === 'contextmenu' && press?.touch);
       if (busy && event.cancelable) event.preventDefault();
     };
     element.addEventListener('touchmove', stop, { signal, passive: false });
@@ -169,9 +172,7 @@ export class Gestures {
 
     if (engine.state.editing) {
       const kind = target.closest('[data-widget-grid-resize]') ? 'resize' : 'move';
-      const { held } = engine.state;
-      const tapOnly =
-        target.closest('[data-widget-grid-remove]') !== null || (held !== null && held.id !== id);
+      const tapOnly = target.closest('[data-widget-grid-remove]') !== null;
       this.start(event, { id, kind, source: null, starts: false, tapOnly });
     } else if (
       this.options().longPress &&
@@ -189,6 +190,7 @@ export class Gestures {
     const touch = event.pointerType === 'touch';
     const press: Press = {
       tapOnly: false,
+      armed: false,
       ...from,
       pointerId: event.pointerId,
       touch,
@@ -209,7 +211,11 @@ export class Gestures {
         this.begin(press);
       }, LONG_PRESS_DELAY);
     } else if (touch && press.kind === 'move' && !press.tapOnly) {
-      press.timer = window.setTimeout(() => this.begin(press), TOUCH_HOLD);
+      press.timer = window.setTimeout(() => {
+        const { held } = this.engine.state;
+        press.armed = !press.source && held !== null && held.id !== press.id;
+        if (!press.armed) this.begin(press);
+      }, TOUCH_HOLD);
     }
   }
 
@@ -236,9 +242,9 @@ export class Gestures {
     }
     const press = active;
     // Before its time a finger scrolls the page, and a mouse selects the text.
-    const waits = press.starts || (press.touch && press.kind === 'move');
-    if (distance(press) <= (waits ? press.slop : TAKE)) return;
-    if (waits) this.release();
+    const slow = press.starts || (press.touch && press.kind === 'move');
+    if (distance(press) <= (slow ? press.slop : TAKE)) return;
+    if (slow && !press.armed) this.release();
     else this.begin(press);
   };
 

@@ -250,6 +250,8 @@ export class GridView implements EngineView {
     this.frame = 0;
     this.carry = null;
     this.ready = false;
+    this.captured = false;
+    this.shelves.clear();
     window.clearTimeout(this.young);
   }
 
@@ -313,7 +315,6 @@ export class GridView implements EngineView {
 
   /* ---- Changes of the layout ---- */
 
-  /** Before the page changes: where every cell is. */
   /** Where every tile is, for the next time it moves. */
   measureAll() {
     const origin = this.origin();
@@ -323,11 +324,21 @@ export class GridView implements EngineView {
     this.width = this.grid.offsetWidth;
   }
 
-  /** The layout is about to change: the page is still as it was. */
+  /**
+   * The layout is about to change: the page is still as it was. With a controlled layout the answer
+   * of the app comes in the same render as the change, when the page has moved already: what was
+   * measured first counts until the tiles have set off.
+   */
   capture() {
+    if (this.captured) return;
+    this.captured = true;
     this.measureAll();
-    this.engine.galleries.forEach((gallery) => this.shelves.set(gallery, placesIn(gallery)));
+    this.engine.galleries.forEach((gallery) => {
+      if (gallery.offsetWidth) this.shelves.set(gallery, placesIn(gallery));
+    });
   }
+
+  private captured = false;
 
   /** Another layout from the app. Right after the first one it is the one to start with. */
   replace() {
@@ -348,6 +359,7 @@ export class GridView implements EngineView {
   settle(arrangement: number) {
     // Props that changed in this render: the page has them at the next one, which comes at once.
     if (arrangement !== this.engine.state.arrangement) return;
+    this.captured = false;
     const origin = this.origin();
     const { cols } = this.engine.state;
     const calm = prefersReducedMotion();
@@ -368,14 +380,17 @@ export class GridView implements EngineView {
     });
 
     this.tiles.forEach((tile, id) => {
-      const from = tile.cell;
+      const last = tile.cell;
       const to = this.measure(tile, origin);
       tile.cell = to;
-      if (!still && from && to && id === this.engine.state.held?.id) {
-        slide(tile, this.start(from) - this.start(to), from.top - to.top);
+      if (!still && last && to && id === this.engine.state.held?.id) {
+        slide(tile, this.start(last) - this.start(to), last.top - to.top);
       }
       if (this.carry?.id === id) return;
-      if (this.leave(id, tile, from)) return;
+      if (this.leave(id, tile, last)) return;
+      // Let go out of the grid, and in it after all: it comes from there.
+      const from = last ?? tile.dropped;
+      tile.dropped = null;
       const arrival = this.arrivals.get(id);
       this.arrivals.delete(id);
       if (!from || !to || still) {
