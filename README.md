@@ -1,13 +1,13 @@
-# Mantine Led Component
+# Mantine Widget Grid
 
-<img alt="Mantine Led" src="https://github.com/gfazioli/mantine-led/blob/master/logo.jpeg" />
+<img alt="Mantine Widget Grid" src="https://mantine-extensions.vercel.app/images/mantine-widget-grid.jpeg" />
 
 <div align="center">
 
-  [![NPM version](https://img.shields.io/npm/v/%40gfazioli%2Fmantine-led?style=for-the-badge)](https://www.npmjs.com/package/@gfazioli/mantine-led)
-  [![NPM Downloads](https://img.shields.io/npm/dm/%40gfazioli%2Fmantine-led?style=for-the-badge)](https://www.npmjs.com/package/@gfazioli/mantine-led)
-  [![NPM Downloads](https://img.shields.io/npm/dy/%40gfazioli%2Fmantine-led?style=for-the-badge&label=%20&color=f90)](https://www.npmjs.com/package/@gfazioli/mantine-led)
-  ![NPM License](https://img.shields.io/npm/l/%40gfazioli%2Fmantine-led?style=for-the-badge)
+  [![NPM version](https://img.shields.io/npm/v/%40gfazioli%2Fmantine-widget-grid?style=for-the-badge)](https://www.npmjs.com/package/@gfazioli/mantine-widget-grid)
+  [![NPM Downloads](https://img.shields.io/npm/dm/%40gfazioli%2Fmantine-widget-grid?style=for-the-badge)](https://www.npmjs.com/package/@gfazioli/mantine-widget-grid)
+  [![NPM Downloads](https://img.shields.io/npm/dy/%40gfazioli%2Fmantine-widget-grid?style=for-the-badge&label=%20&color=f90)](https://www.npmjs.com/package/@gfazioli/mantine-widget-grid)
+  ![NPM License](https://img.shields.io/npm/l/%40gfazioli%2Fmantine-widget-grid?style=for-the-badge)
 
 ---
 
@@ -18,49 +18,90 @@
 ## Overview
 
 This component is created on top of the [Mantine](https://mantine.dev/) library.
+It requires **Mantine 9.x** and **React 19**.
 
-The [Mantine Led](https://gfazioli.github.io/mantine-led/) component is a highly customizable LED indicator for React applications built with Mantine. It provides visual feedback for status indicators, notifications, and interactive elements with support for various colors, sizes, animations, and states.
-
-## Features
-
-- 🎨 **Theme Integration**: Full Mantine theme support with all theme colors
-- 📐 **Flexible Sizing**: Supports all Mantine sizes plus custom values
-- ✨ **Rich Animations**: Multiple animation types (pulse, flash, breathe, blink, glow)
-- 🎭 **Visual Variants**: Flat and 3D rendering styles
-- 🏷️ **Label Support**: Optional labels with configurable positioning
-- 🎛️ **Controlled State**: Full control over the LED on/off state
-- ♿ **Accessibility**: Follows WAI-ARIA best practices
-- 🎨 **Styles API**: Extensive styling customization support
-- 📦 **TypeScript**: Full type safety out of the box
+[Mantine Widget Grid](https://gfazioli.github.io/mantine-widget-grid/) is a dashboard that its users arrange, the way they arrange the widgets of a phone: hold a tile until they all jiggle, drag it and the others make room, pull a corner to resize it, remove it, and take it back from the gallery. The layout is a short array in order, ready to save.
 
 > [!note]
 >
-> → [Demo and Documentation](https://gfazioli.github.io/mantine-led/) → [More Mantine Components](https://mantine-extensions.vercel.app/)
+> → [Demo and Documentation](https://gfazioli.github.io/mantine-widget-grid/) → [More Mantine Components](https://mantine-extensions.vercel.app/)
+
+## Features
+
+- 👆 **Long press to edit**: hold any tile, or start the edit mode from your own button
+- 🧲 **Always packed**: the others make room as you drag, and every gap closes by itself
+- 📐 **Resize from the corner**, in whole cells, with a minimum and a maximum for each widget
+- 🗂️ **A gallery** with the widgets that are not on the grid, drawn for real: drag one in, drag one out
+- 💾 **A layout that is easy to save**: `{ id, w, h }[]`, and one call for every finished change
+- ↩️ **Undo, redo and reset**, by keyboard and from your own toolbar
+- 📱 **Responsive by container**: 2, 4 or 6 columns from the width of the grid, one order for all of them or a layout apart for the phone
+- ⚡ **No layout shift**: it is a CSS grid, so a server renders every tile where it will be
+- 🪟 **Nothing in the way**: the tile in your hand is over scrolling parents, drawers and modals
+- ⌨️ **All by keyboard, and all by tap**: no step needs a drag
+- ♿ **Accessible**: every step is said to a screen reader, in your language
+- 🐢 **Reduced motion**: no jiggle and no springs, and a calm version for everyone with `jiggle={false}`
+- 🧩 **Styles API** and **TypeScript** support, like every Mantine component
 
 ## Installation
 
 ```sh
-npm install @gfazioli/mantine-led
+npm install @gfazioli/mantine-widget-grid
 ```
 or 
 
 ```sh
-yarn add @gfazioli/mantine-led
+yarn add @gfazioli/mantine-widget-grid
 ```
 
 After installation import package styles at the root of your application:
 
 ```tsx
-import '@gfazioli/mantine-led/styles.css';
+import '@gfazioli/mantine-widget-grid/styles.css';
 ```
 
 ## Usage
 
 ```tsx
-import { Led } from '@gfazioli/mantine-led';
+import { WidgetGrid } from '@gfazioli/mantine-widget-grid';
 
 function Demo() {
-  return  <Led />;
+  return (
+    <WidgetGrid>
+      <WidgetGrid.Item id="orders" label="Orders" w={3} h={2} minW={2}>
+        <Orders />
+      </WidgetGrid.Item>
+      <WidgetGrid.Item id="weather" label="Weather">
+        <Weather />
+      </WidgetGrid.Item>
+    </WidgetGrid>
+  );
+}
+```
+
+With `useWidgetGrid` you save the layout, and get what a toolbar and a gallery need:
+
+```tsx
+import { useWidgetGrid, WidgetGrid } from '@gfazioli/mantine-widget-grid';
+
+function Demo({ layout, saveLayout }) {
+  const grid = useWidgetGrid({ layout, onLayoutChange: saveLayout });
+
+  return (
+    <>
+      <button onClick={grid.toggleEditing}>{grid.editing ? 'Done' : 'Edit'}</button>
+
+      <WidgetGrid store={grid}>
+        <WidgetGrid.Item id="orders" label="Orders" w={3} h={2} minW={2}>
+          <Orders />
+        </WidgetGrid.Item>
+        <WidgetGrid.Item id="weather" label="Weather">
+          <Weather />
+        </WidgetGrid.Item>
+      </WidgetGrid>
+
+      {grid.editing && <WidgetGrid.Gallery store={grid} />}
+    </>
+  );
 }
 ```
 
