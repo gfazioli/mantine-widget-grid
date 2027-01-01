@@ -3,14 +3,16 @@ import { clampSize, moveTo, nearestIndex, tileSize } from './layout';
 import { Speed } from './motion';
 import type { Box, GridView } from './view';
 
-/** A press on these is theirs: it starts no long press, and outside the grid it does not end the edit mode. */
-const INTERACTIVE = [
-  'input',
+/**
+ * A press on these is theirs and starts no long press. Not a checkbox or a label: a list of tasks is
+ * made of them, and it has to be taken by any point. The click that follows a long press is dropped.
+ */
+const CONTROLS = [
+  'input:not([type="checkbox"], [type="radio"])',
   'textarea',
   'select',
   'button',
   'a[href]',
-  'label',
   'summary',
   '[contenteditable]:not([contenteditable="false"])',
   'audio[controls]',
@@ -24,17 +26,22 @@ const INTERACTIVE = [
   '[data-no-long-press]',
 ].join(',');
 
-export const LONG_PRESS_DELAY = 400;
+/** A click on these has something to do: outside the grid it does not end the edit mode. */
+const INTERACTIVE = `${CONTROLS}, input, label`;
+
+const LONG_PRESS_DELAY = 450;
 /** In the edit mode a finger takes a tile after this, and scrolls the page before. */
 const TOUCH_HOLD = 150;
-const TOUCH_SLOP = 8;
-const MOUSE_SLOP = 4;
+/** How far a pointer may go and still be pressing, in px. */
+const SLOP: Record<string, number> = { mouse: 5, pen: 8, touch: 10 };
+/** How far it has to go to take a tile in the edit mode. */
+const TAKE = 4;
 /** Past half a cell, and this much more, a tile being resized takes another column or row. */
 const SIZE_HYSTERESIS = 8;
 const SCROLL_EDGE = 56;
-const SCROLL_SPEED = 900;
+const SCROLL_SPEED = 840;
 /** How far out of the grid a tile from the gallery still has a place in it. */
-const REACH = 24;
+const REACH = 40;
 
 export interface GestureOptions {
   longPress: boolean;
@@ -46,6 +53,7 @@ interface Press {
   kind: HoldKind;
   pointerId: number;
   touch: boolean;
+  slop: number;
   startX: number;
   startY: number;
   x: number;
@@ -67,6 +75,8 @@ interface Drag extends Press {
   grabY: number;
   start: Box;
   overGallery: boolean;
+  /** What is less than a pixel of the scroll at an edge, which a browser would drop */
+  rest: { x: number; y: number };
   /** Pointer, page and layout of the last time: with nothing changed there is nothing to do */
   seen: string;
 }
@@ -155,7 +165,7 @@ export class Gestures {
     } else if (
       this.options().longPress &&
       engine.canStart() &&
-      !target.closest(INTERACTIVE)?.closest('[data-widget-grid-item]')
+      !target.closest(CONTROLS)?.closest('[data-widget-grid-item]')
     ) {
       this.start(event, { id, kind: 'move', source: null, starts: true });
     }
@@ -169,6 +179,7 @@ export class Gestures {
       ...from,
       pointerId: event.pointerId,
       touch,
+      slop: SLOP[event.pointerType] ?? SLOP.pen,
       startX: event.clientX,
       startY: event.clientY,
       x: event.clientX,
@@ -178,7 +189,11 @@ export class Gestures {
     this.press = press;
     if (press.starts) {
       this.mark(press, true);
-      press.timer = window.setTimeout(() => this.onLongPress(press), LONG_PRESS_DELAY);
+      press.timer = window.setTimeout(() => {
+        window.getSelection()?.removeAllRanges();
+        navigator.vibrate?.(10);
+        this.begin(press);
+      }, LONG_PRESS_DELAY);
     } else if (touch && press.kind === 'move') {
       press.timer = window.setTimeout(() => this.begin(press), TOUCH_HOLD);
     }
@@ -196,19 +211,6 @@ export class Gestures {
     if (press.starts) this.mark(press, false);
   }
 
-  private onLongPress(press: Press) {
-    const { engine } = this;
-    const begin = () => {
-      if (this.press === press && engine.state.editing) this.begin(press);
-      else this.release();
-    };
-    window.getSelection()?.removeAllRanges();
-    engine.setEditing(true);
-    // A controlled grid is in the edit mode once the app has rendered.
-    if (engine.state.editing) begin();
-    else requestAnimationFrame(begin);
-  }
-
   private onPointerMove = (event: PointerEvent) => {
     const active = this.drag ?? this.press;
     if (!active || event.pointerId !== active.pointerId) return;
@@ -219,10 +221,10 @@ export class Gestures {
       return;
     }
     const press = active;
-    const slop = press.touch ? TOUCH_SLOP : MOUSE_SLOP;
-    if (distance(press) <= slop) return;
     // Before its time a finger scrolls the page, and a mouse selects the text.
-    if (press.starts || (press.touch && press.kind === 'move')) this.release();
+    const waits = press.starts || (press.touch && press.kind === 'move');
+    if (distance(press) <= (waits ? press.slop : TAKE)) return;
+    if (waits) this.release();
     else this.begin(press);
   };
 
@@ -234,7 +236,9 @@ export class Gestures {
     } else if (this.press?.pointerId === event.pointerId) {
       const { press } = this;
       this.release();
-      const onButton = (event.target as Element).closest?.('[data-widget-grid-remove]');
+      const onButton = (event.target as Element).closest?.(
+        '[data-widget-grid-remove], [data-widget-grid-resize]'
+      );
       if (!press.starts && !press.source && !onButton) this.tap(press);
     }
   };
@@ -244,12 +248,10 @@ export class Gestures {
   };
 
   /** A tap is the way to move a tile for who cannot drag: one picks it up, the next says where. */
-  private tap({ id, kind }: Press) {
+  private tap({ id }: Press) {
     const { engine, view } = this;
     const { held } = engine.state;
-    if (kind === 'resize') {
-      engine.nextSize(id);
-    } else if (held && held.id !== id) {
+    if (held && held.id !== id) {
       engine.landOn(id);
     } else {
       view.focus(id);
@@ -286,6 +288,18 @@ export class Gestures {
   /* ---- The drag ---- */
 
   private begin(press: Press) {
+    const { engine } = this;
+    engine.setEditing(true);
+    const take = () => {
+      if (this.press === press && engine.state.editing) this.take(press);
+      else if (this.press === press) this.release();
+    };
+    // A controlled grid is in the edit mode once the app has rendered.
+    if (engine.state.editing) take();
+    else requestAnimationFrame(take);
+  }
+
+  private take(press: Press) {
     const { engine, view } = this;
     this.release();
     const { source, id } = press;
@@ -312,6 +326,7 @@ export class Gestures {
       grabX: (source ? share(grabX) : grabX) * start.width,
       grabY: (source ? share(grabY) : grabY) * start.height,
       overGallery: false,
+      rest: { x: 0, y: 0 },
       seen: '',
     };
     this.scrollers = scrollParents(view.grid);
@@ -330,7 +345,7 @@ export class Gestures {
       this.finish();
       return;
     }
-    drag.moved ||= distance(drag) > TOUCH_SLOP;
+    drag.moved ||= distance(drag) > drag.slop;
     if (drag.moved && !drag.overGallery) scrollBy(this.scrollers, drag, seconds);
     this.follow();
   };
@@ -460,11 +475,11 @@ function scrollParents(element: Element): Element[] {
 }
 
 /** Near an edge the nearest parent that can still go that way scrolls, faster the nearer. */
-function scrollBy(scrollers: Element[], { x, y }: { x: number; y: number }, seconds: number) {
+function scrollBy(scrollers: Element[], { x, y, rest }: Drag, seconds: number) {
   const pull = (position: number, from: number, to: number) => {
     const edge = Math.min(SCROLL_EDGE, (to - from) / 4);
-    if (position < from + edge) return Math.max(-1, (position - from - edge) / edge);
-    if (position > to - edge) return Math.min(1, (position - to + edge) / edge);
+    if (position < from + edge) return -(Math.min(1, (from + edge - position) / edge) ** 2);
+    if (position > to - edge) return Math.min(1, (position - to + edge) / edge) ** 2;
     return 0;
   };
   for (const scroller of scrollers) {
@@ -482,8 +497,13 @@ function scrollBy(scrollers: Element[], { x, y }: { x: number; y: number }, seco
     const step = SCROLL_SPEED * seconds;
     const dx = pull(x, box.left, box.right) * step;
     const dy = pull(y, box.top, box.bottom) * step;
-    if (dx) scroller.scrollLeft += dx;
-    if (dy) scroller.scrollTop += dy;
+    rest.x = dx && rest.x + dx;
+    rest.y = dy && rest.y + dy;
+    const [left, top] = [Math.trunc(rest.x), Math.trunc(rest.y)];
+    rest.x -= left;
+    rest.y -= top;
+    if (left) scroller.scrollLeft += left;
+    if (top) scroller.scrollTop += top;
     if (scroller.scrollLeft !== before.left || scroller.scrollTop !== before.top) return;
   }
 }

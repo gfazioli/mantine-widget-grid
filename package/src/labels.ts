@@ -26,6 +26,8 @@ export interface WidgetGridLabels {
   /** What the keys do, read with a tile in the edit mode */
   instructions: string;
   remove: (label: string) => string;
+  /** The corner of a tile: as a button it goes to the next size */
+  resize: (label: string) => string;
   /** In place of the widgets when there are none */
   empty: string;
 
@@ -40,7 +42,8 @@ export interface WidgetGridLabels {
   resized: (label: string, size: Size) => string;
   /** A size past the limits of the tile */
   limit: (label: string, size: Size) => string;
-  removed: (label: string) => string;
+  /** `inGallery` when there is a gallery on the page to find it in */
+  removed: (label: string, inGallery: boolean) => string;
   added: (label: string, place: Place) => string;
   undone: string;
   redone: string;
@@ -65,6 +68,7 @@ export const DEFAULT_LABELS: WidgetGridLabels = {
   instructions:
     'Arrow keys go from widget to widget. Press Space to pick one up, the arrows to move it and Space to drop it. Shift and arrows resize it, Delete removes it. Press Escape to finish.',
   remove: (label) => `Remove ${label}`,
+  resize: (label) => `Resize ${label}`,
   empty: 'No widgets here',
 
   started: (count) =>
@@ -78,7 +82,7 @@ export const DEFAULT_LABELS: WidgetGridLabels = {
   cancelled: (label) => `${label} is back where it was.`,
   resized: (label, tile) => `${label}, ${size(tile)}.`,
   limit: (label, tile) => `${label} stays ${size(tile)}.`,
-  removed: (label) => `${label} removed.`,
+  removed: (label, inGallery) => `${label} removed.${inGallery ? ' It is in the gallery.' : ''}`,
   added: (label, place) => `${label} added, ${at(place)}.`,
   undone: 'Undone.',
   redone: 'Redone.',

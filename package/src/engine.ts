@@ -145,6 +145,8 @@ export interface EngineView {
   /** The tiles are about to stop swinging, all of them or one */
   still: (id?: string) => void;
   focus: (id: string | null) => void;
+  /** The next tile with this id comes from there */
+  arrive: (id: string, from: DOMRect) => void;
   /** The focus of a tile that goes is for the one in its place */
   passFocus: (from: string, to: string | null) => void;
   /** The edit mode is about to change: the focus, if it is here, has to find its place again */
@@ -313,7 +315,8 @@ export class WidgetGridEngine {
   setLevel(level: string, cols: number) {
     if (level === this.state.level && cols === this.state.cols) return;
     this.cancel();
-    this.set({ level, cols }, true);
+    // The page has the new columns already: the tiles set off from where they were seen before.
+    this.set({ level, cols, arrangement: this.state.arrangement + 1 });
   }
 
   /** The grid is on the page. */
@@ -566,6 +569,12 @@ export class WidgetGridEngine {
     this.say(this.labels.added(this.label(id), this.place(id)));
   };
 
+  /** From a gallery: it goes from there to its place, which comes into view. */
+  addFrom(id: string, from: DOMRect) {
+    this.view?.arrive(id, from);
+    this.add(id);
+  }
+
   remove = (id: string) => {
     if (this.state.held?.id !== id) this.cancel();
     const tiles = this.visible(this.saved());
@@ -574,7 +583,7 @@ export class WidgetGridEngine {
     const rest = tiles.filter((item) => item.id !== id);
     this.commit(rest);
     this.view?.passFocus(id, rest[Math.min(index, rest.length - 1)]?.id ?? null);
-    this.say(this.labels.removed(this.label(id)));
+    this.say(this.labels.removed(this.label(id), this.galleries.size > 0));
   };
 
   move = (id: string, index: number) => {

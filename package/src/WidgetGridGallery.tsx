@@ -91,14 +91,17 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
 
   useEffect(() => (gestures ? gestures.addGallery(root.current!) : undefined), [gestures]);
 
-  const add = (id: string, byKey: boolean) => {
+  const add = (id: string, from: DOMRect, byKey: boolean) => {
     const index = available.findIndex((item) => item.id === id);
-    engine.add(id);
+    engine.setEditing(true);
+    engine.addFrom(id, from);
     // The next one takes its place, for who adds more than one with the keyboard.
     if (byKey) {
       requestAnimationFrame(() => {
         const tiles = root.current?.querySelectorAll<HTMLElement>('[data-widget-grid-add]');
-        (tiles?.[Math.min(index, tiles.length - 1)] ?? root.current)?.focus();
+        const next = tiles?.[Math.min(index, tiles.length - 1)];
+        if (next) next.focus();
+        else engine.view?.focus(id);
       });
     }
   };
@@ -117,7 +120,7 @@ export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
         <li key={item.id} {...getStyles('item')}>
           <GalleryTile
             {...{ engine, item, scale, getStyles }}
-            onAdd={(byKey) => add(item.id, byKey)}
+            onAdd={(from, byKey) => add(item.id, from, byKey)}
           />
         </li>
       ))}
@@ -133,7 +136,7 @@ interface GalleryTileProps {
   item: WidgetGridItemInfo;
   scale: number;
   getStyles: ReturnType<typeof useStyles<WidgetGridGalleryFactory>>;
-  onAdd: (byKey: boolean) => void;
+  onAdd: (from: DOMRect, byKey: boolean) => void;
 }
 
 function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: GalleryTileProps) {
@@ -164,7 +167,7 @@ function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: G
       onPointerDown={(event) =>
         engine.state.gestures?.pull(event.nativeEvent, id, preview.current!)
       }
-      onClick={(event) => onAdd(event.detail === 0)}
+      onClick={(event) => onAdd(preview.current!.getBoundingClientRect(), event.detail === 0)}
     >
       <div
         {...getStyles('preview')}

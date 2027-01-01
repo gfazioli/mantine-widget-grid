@@ -88,14 +88,15 @@
     content: '';
     position: absolute;
     inset: 0;
-    border: 1.5px solid color-mix(in srgb, var(--_accent) 70%, transparent);
+    border: 1.5px solid color-mix(in srgb, var(--_accent) 90%, transparent);
     border-radius: inherit;
     background: color-mix(in srgb, var(--_accent) 12%, transparent);
     opacity: 0;
     pointer-events: none;
   }
 
-  &[data-held] {
+  /* Not in the top layer: with it, the landing place would cover the tiles that make room. */
+  &[data-held]:not([data-top]) {
     z-index: 2;
   }
 
@@ -190,10 +191,12 @@
     transition: scale 180ms ease-out;
   }
 
-  .root[data-editing][data-jiggle] .item:not([data-held], [data-leaving]) & {
-    animation:
-      widget-grid-sway var(--_sway) calc(var(--_phase) * 260ms) infinite,
-      widget-grid-float calc(var(--_sway) * 1.3) calc(var(--_phase) * 260ms) infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    .root[data-editing][data-jiggle] .item:not([data-held], [data-leaving]) & {
+      animation:
+        widget-grid-sway var(--_sway) calc(var(--_phase) * 260ms) infinite,
+        widget-grid-float calc(var(--_sway) * 1.3) calc(var(--_phase) * 260ms) infinite;
+    }
   }
 
   .root:not([data-pointer]) .item:focus-visible & {
@@ -258,7 +261,7 @@
   }
 
   .root[data-editing]:not([data-jiggle], [data-variant='bare']) & {
-    border-color: color-mix(in srgb, var(--mantine-color-text) 35%, transparent);
+    border-color: color-mix(in srgb, var(--mantine-color-text) 45%, transparent);
   }
 }
 
@@ -528,10 +531,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .root[data-editing] .item .jiggler {
-    animation: none;
-  }
-
   .item .jiggler {
     transition: none;
   }
@@ -552,7 +551,7 @@
   }
 
   .root[data-editing]:not([data-variant='bare']) .card {
-    border-color: color-mix(in srgb, var(--mantine-color-text) 35%, transparent);
+    border-color: color-mix(in srgb, var(--mantine-color-text) 45%, transparent);
   }
 }
 

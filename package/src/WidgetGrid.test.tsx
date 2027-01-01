@@ -368,7 +368,7 @@ describe('the keyboard', () => {
     edit();
     focus('a');
     key('Delete');
-    expect([order(), said()]).toEqual(['bc', 'Alpha removed.']);
+    expect([order(), said()]).toEqual(['bc', 'Alpha removed. It is in the gallery.']);
     expect(tile('b')).toHaveFocus();
   });
 

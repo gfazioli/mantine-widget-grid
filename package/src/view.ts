@@ -36,7 +36,7 @@ class Tile {
   /** Where it was let go, when it has no cell to go back to */
   dropped: Box | null = null;
 
-  readonly elements: TileElements;
+  elements: TileElements;
 
   constructor(elements: TileElements) {
     this.elements = elements;
@@ -79,6 +79,11 @@ function enter(element: HTMLElement) {
   );
 }
 
+/** With reduced motion a tile is in its new place at once, and fades in there so that the eye finds it. */
+function fade({ elements }: Tile) {
+  elements.mover.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 150 });
+}
+
 function exit(element: HTMLElement) {
   const still = prefersReducedMotion();
   const scale = parseFloat(getComputedStyle(element).scale) || 1;
@@ -92,8 +97,7 @@ function exit(element: HTMLElement) {
 }
 
 /** The landing place goes from one cell to the next. */
-function slide({ elements }: Tile, from: Box, to: Box) {
-  const [x, y] = [from.left - to.left, from.top - to.top];
+function slide({ elements }: Tile, x: number, y: number) {
   if (Math.hypot(x, y) < 1) return;
   elements.item.animate?.([{ translate: `${x}px ${y}px` }, { translate: '0px' }], {
     duration: 160,
@@ -116,6 +120,10 @@ export class GridView implements EngineView {
   private ticking = false;
   private time = 0;
   private width = 0;
+  private cols = 0;
+  private rtl = false;
+  private readonly arrivals = new Map<string, DOMRect>();
+  private readonly known = new WeakMap<HTMLElement, Tile>();
   /** The first layout is on screen: what comes after has an entrance */
   private ready = false;
   private pinned = false;
@@ -134,9 +142,13 @@ export class GridView implements EngineView {
   }
 
   add(id: string, elements: TileElements) {
-    const tile = new Tile(elements);
+    // React's StrictMode mounts twice: the second time the tile goes on with its movement.
+    const known = this.known.get(elements.item);
+    const tile = known ?? new Tile(elements);
+    tile.elements = elements;
+    this.known.set(elements.item, tile);
     this.tiles.set(id, tile);
-    if (this.ready && this.carry?.id !== id) enter(elements.jiggler);
+    if (!known && this.ready && this.carry?.id !== id) enter(elements.jiggler);
     return () => {
       if (this.tiles.get(id) === tile) this.tiles.delete(id);
     };
@@ -225,11 +237,15 @@ export class GridView implements EngineView {
     if (!tile) return null;
     const cell = this.measure(tile, this.origin());
     if (!cell) return null;
+    return this.shown(tile, cell);
+  }
+
+  private shown({ x, y, w, h }: Tile, cell: Box): Box {
     return {
-      left: cell.left + tile.x.value,
-      top: cell.top + tile.y.value,
-      width: cell.width + tile.w.value,
-      height: cell.height + tile.h.value,
+      left: cell.left + x.value - (this.rtl ? w.value : 0),
+      top: cell.top + y.value,
+      width: cell.width + w.value,
+      height: cell.height + h.value,
     };
   }
 
@@ -244,25 +260,53 @@ export class GridView implements EngineView {
     this.width = this.grid.offsetWidth;
   }
 
+  /** The next tile with this id comes from there, as small as it is there. */
+  arrive(id: string, from: DOMRect) {
+    this.arrivals.set(id, from);
+  }
+
+  /** The side a tile is held by while its size changes: the right one in a page read from there. */
+  private start({ left, width }: Box) {
+    return this.rtl ? left + width : left;
+  }
+
   /** After the page has changed: every tile is still where it was, and sets off. */
   settle(jump = false) {
     const origin = this.origin();
-    const still = jump || prefersReducedMotion() || this.grid.offsetWidth !== this.width;
+    const { cols } = this.engine.state;
+    const calm = prefersReducedMotion();
+    // A new number of columns is worth a movement, any other change of width is not.
+    const still = jump || calm || (this.grid.offsetWidth !== this.width && cols === this.cols);
     this.width = this.grid.offsetWidth;
+    this.cols = cols;
+    this.rtl = getComputedStyle(this.grid).direction === 'rtl';
     this.pin();
+
+    // One that is back while it was going: it is measured in its cell.
+    this.tiles.forEach((tile, id) => {
+      if (!tile.placed || this.engine.state.leaving.includes(id)) return;
+      PLACED.forEach((property) => tile.elements.item.style.removeProperty(property));
+      tile.placed = false;
+    });
 
     this.tiles.forEach((tile, id) => {
       const from = tile.cell;
       const to = this.measure(tile, origin);
       tile.cell = to;
-      if (!still && from && to && id === this.engine.state.held?.id) slide(tile, from, to);
+      if (!still && from && to && id === this.engine.state.held?.id) {
+        slide(tile, this.start(from) - this.start(to), from.top - to.top);
+      }
       if (this.carry?.id === id) return;
       if (this.leave(id, tile, from)) return;
+      const arrival = this.arrivals.get(id);
+      this.arrivals.delete(id);
       if (!from || !to || still) {
         tile.springs.forEach((spring) => spring.stop());
+        if (to && arrival && !still) this.fly(tile, arrival, to, origin);
+        if (to && from && calm && (from.left !== to.left || from.top !== to.top)) fade(tile);
         return;
       }
-      tile.x.value += from.left - to.left;
+      tile.x.value += this.start(from) - this.start(to);
       tile.y.value += from.top - to.top;
       tile.w.value += from.width - to.width;
       tile.h.value += from.height - to.height;
@@ -273,29 +317,43 @@ export class GridView implements EngineView {
     this.run();
   }
 
-  /** While a tile is in hand the grid gets no shorter than it was: the page would jump under it. */
+  /** From the gallery to its cell, as small as it was there and then as big as it is. */
+  private fly(
+    tile: Tile,
+    from: DOMRect,
+    to: Box,
+    { left, top, scale }: ReturnType<GridView['origin']>
+  ) {
+    const { jiggler } = tile.elements;
+    const small = from.width / scale / to.width;
+    const edge = this.rtl ? from.right - left : from.left - left;
+    tile.x.value = edge / scale - this.start(to);
+    tile.y.value = (from.top - top) / scale - to.top;
+    jiggler.getAnimations?.().forEach((animation) => animation.cancel());
+    jiggler.style.transformOrigin = this.rtl ? '100% 0' : '0 0';
+    jiggler.animate?.([{ scale: small }, { scale: 1 }], {
+      duration: 320,
+      easing: 'cubic-bezier(.3, .8, .4, 1)',
+    });
+  }
+
+  /** While a tile is in hand the grid only grows: the page below would jump under the finger. */
   private pin() {
+    const { style, offsetHeight } = this.grid;
     const held = this.engine.state.held !== null;
-    if (held === this.pinned) return;
+    if (held) style.minHeight = `${offsetHeight}px`;
+    else if (this.pinned) style.minHeight = '';
     this.pinned = held;
-    this.grid.style.minHeight = held ? `${this.grid.offsetHeight}px` : '';
   }
 
   /** A tile that is going gets smaller and fades where it is seen, out of the grid. */
   private leave(id: string, tile: Tile, from: Box | null): boolean {
     const { style } = tile.elements.item;
-    if (!this.engine.state.leaving.includes(id)) {
-      if (tile.placed) PLACED.forEach((property) => style.removeProperty(property));
-      tile.placed = false;
-      return false;
-    }
+    if (!this.engine.state.leaving.includes(id)) return false;
     const at = tile.dropped ?? from;
     if (at && !tile.placed) {
-      const { x, y, w, h } = tile;
-      style.left = `${at.left + x.value}px`;
-      style.top = `${at.top + y.value}px`;
-      style.width = `${at.width + w.value}px`;
-      style.height = `${at.height + h.value}px`;
+      const box = this.shown(tile, at);
+      PLACED.forEach((side) => (style[side] = `${box[side]}px`));
       tile.placed = true;
       exit(tile.elements.jiggler);
     }
@@ -355,7 +413,7 @@ export class GridView implements EngineView {
       return;
     }
     tile.cell = cell;
-    tile.x.value = carry.box.left - cell.left;
+    tile.x.value = this.start(carry.box) - this.start(cell);
     tile.y.value = carry.box.top - cell.top;
     tile.w.value = carry.box.width - cell.width;
     tile.h.value = carry.box.height - cell.height;
@@ -367,10 +425,11 @@ export class GridView implements EngineView {
   }
 
   private lift(tile: Tile, grab: string) {
-    const { mover, jiggler } = tile.elements;
+    const { item, mover, jiggler } = tile.elements;
     jiggler.style.transformOrigin = grab;
     if (tile.lifted || typeof mover.showPopover !== 'function') return;
     tile.lifted = true;
+    item.setAttribute('data-top', '');
     mover.popover = 'manual';
     mover.showPopover();
   }
@@ -378,9 +437,10 @@ export class GridView implements EngineView {
   private land(tile: Tile) {
     if (!tile.lifted) return;
     tile.lifted = false;
-    const { mover } = tile.elements;
+    const { item, mover } = tile.elements;
     if (mover.isConnected) mover.hidePopover();
     mover.removeAttribute('popover');
+    item.removeAttribute('data-top');
   }
 
   /* ---- Frames ---- */
@@ -405,15 +465,8 @@ export class GridView implements EngineView {
         this.rest(tile);
         return;
       }
-      if (carried) this.lift(tile, this.carry!.grab);
-      const box =
-        carried ??
-        (cell && {
-          left: cell.left + tile.x.value,
-          top: cell.top + tile.y.value,
-          width: cell.width + tile.w.value,
-          height: cell.height + tile.h.value,
-        });
+      if (carried && this.carry!.kind === 'move') this.lift(tile, this.carry!.grab);
+      const box = carried ?? (cell && this.shown(tile, cell));
       if (!box) return;
       if (!tile.drawn) mover.setAttribute('data-moving', '');
       tile.drawn = true;

@@ -257,6 +257,8 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const dragging = useEngine(engine, () => engine.state.held !== null);
   const arrangement = useEngine(engine, () => engine.state.arrangement);
 
+  // With no script there is no edit mode to start
+  const awake = useEngine(engine, () => engine.state.gestures !== null);
   const empty = useEngine(engine, () => {
     const { layout: list, layouts: lists, level, declared } = engine.state;
     return declared ? !engine.current().length : (lists[level] ?? list)?.length === 0;
@@ -303,7 +305,13 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
     const read = () => {
       const index = parseInt(getComputedStyle(element).getPropertyValue('--_level'), 10);
       const found = levels[index];
-      if (found) engine.setLevel(found.key, found.cols);
+      const { level, cols } = engine.state;
+      // With other columns the tiles set off from the cells they had, or else nothing moves.
+      if (found && (found.key !== level || found.cols !== cols)) {
+        engine.setLevel(found.key, found.cols);
+      } else {
+        view.capture();
+      }
       if (element.offsetWidth) engine.setMetrics(view.metrics());
     };
     read();
@@ -341,7 +349,8 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
     const undoes = (event.metaKey || event.ctrlKey) && !event.altKey;
     if (undoes && key === 'z') {
       event.preventDefault();
-      event.shiftKey ? engine.redo() : engine.undo();
+      if (event.shiftKey) engine.redo();
+      else engine.undo();
     } else if (event.ctrlKey && !event.altKey && key === 'y') {
       event.preventDefault();
       engine.redo();
@@ -388,10 +397,12 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
         onBlur={handleBlur}
         {...others}
       >
-        {longPress && engine.canStart() && !editing && !empty && (
+        {longPress && awake && engine.canStart() && !editing && !empty && (
           <button
             {...getStyles('edit')}
             type="button"
+            // Safari goes past a button that does not say it
+            tabIndex={0}
             data-widget-grid-edit
             onClick={() => engine.setEditing(true)}
           >
