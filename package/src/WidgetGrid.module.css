@@ -318,6 +318,15 @@
   cursor: grabbing;
 }
 
+.root[data-dragging='resize'],
+.root[data-dragging='resize'] .item {
+  cursor: nwse-resize;
+
+  @mixin rtl {
+    cursor: nesw-resize;
+  }
+}
+
 .item[data-pressing] {
   user-select: none;
   -webkit-touch-callout: none;
@@ -402,7 +411,7 @@
   }
 
   @media (hover: hover) {
-    .remove:hover & {
+    .root:not([data-dragging]) .remove:hover & {
       color: var(--mantine-color-white);
       background: var(--mantine-color-red-filled);
     }
@@ -453,7 +462,7 @@
   }
 
   @media (hover: hover) {
-    .resize:hover & {
+    .root:not([data-dragging]) .resize:hover & {
       --_arc: var(--_accent);
     }
   }

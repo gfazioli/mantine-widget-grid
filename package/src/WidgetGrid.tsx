@@ -221,7 +221,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   });
 
   const editing = useEngine(engine, () => engine.state.editing);
-  const dragging = useEngine(engine, () => engine.state.held !== null);
+  const dragging = useEngine(engine, () => engine.state.held?.kind);
   const arrangement = useEngine(engine, () => engine.state.arrangement);
 
   // With no script there is no edit mode to start
@@ -298,7 +298,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const sorted = useSlots(
     children,
     order,
-    useMemo(() => engine.slots(), [engine, declared])
+    useMemo(() => engine.children(), [engine, declared])
   );
 
   useIsomorphicEffect(() => view.settle(), [view, arrangement, sorted]);

@@ -116,8 +116,9 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   const props = useProps('WidgetGridItem', defaultProps, _props);
   const { id, label = id, w, h, minW, maxW, minH, maxH, resizable, removable } = props;
   const { engine } = useWidgetGridContext();
-  const slotIndex = useContext(SlotContext);
+  const { key, index } = useContext(SlotContext);
   const tile = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLTemplateElement>(null);
 
   const entry = useRef<ItemEntry | null>(null);
   useIsomorphicEffect(() => {
@@ -132,10 +133,11 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
       maxH,
       resizable,
       removable,
-      slot: slotIndex,
+      slot: { key, index },
+      anchor: () => tile.current ?? anchor.current,
     };
     engine.register(entry.current);
-  }, [engine, id, label, w, h, minW, maxW, minH, maxH, resizable, removable, slotIndex]);
+  }, [engine, id, label, w, h, minW, maxW, minH, maxH, resizable, removable, key, index]);
   useIsomorphicEffect(
     () => () => {
       if (entry.current) engine.unregister(entry.current);
@@ -144,12 +146,13 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   );
 
   const isTile = useEngine(engine, () => engine.isTile(id));
-  const slot = useEngine(engine, () => engine.state.slots[id]);
+  const preview = useEngine(engine, () => engine.state.slots.get(id));
 
+  // Off the grid it keeps its place among those of its component, which is the order of the code.
   return (
     <>
-      {isTile && <Tile {...props} tile={tile} />}
-      {slot && createPortal(<Preview {...props} />, slot)}
+      {isTile ? <Tile {...props} tile={tile} /> : <template ref={anchor} />}
+      {preview && createPortal(<Preview {...props} />, preview)}
     </>
   );
 });
@@ -214,7 +217,7 @@ function Tile(props: TileProps) {
   const isTabStop = useEngine(engine, () => engine.state.editing && engine.tabStop() === id);
   const leaving = useEngine(engine, () => engine.state.leaving.includes(id) && !engine.has(id));
   const separate = useEngine(engine, () => Object.keys(engine.state.layouts).length > 0);
-  const slotIndex = useContext(SlotContext);
+  const { index: inCode } = useContext(SlotContext);
 
   /** Place in the order, columns and rows at each width: a string, so that it renders only when it changes. */
   const places = useEngine(engine, () =>
@@ -222,7 +225,7 @@ function Tile(props: TileProps) {
       .map((key) => {
         const list = engine.layoutAt(key);
         // The page may be in the order of another width
-        if (!list) return `${separate ? slotIndex : ''},${w},${h}`;
+        if (!list) return `${separate ? inCode : ''},${w},${h}`;
         const index = list.findIndex((it) => it.id === id);
         return index < 0 ? '' : `${index},${list[index].w},${list[index].h}`;
       })

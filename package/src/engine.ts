@@ -15,6 +15,7 @@ import {
   type WidgetGridLayoutItem,
   type WidgetGridLimits,
 } from './layout';
+import type { SlotPlace } from './slots';
 
 /** Layouts of their own for some of the widths of `cols`, by the same keys. */
 export type WidgetGridLayouts = Record<string, WidgetGridLayout>;
@@ -103,12 +104,14 @@ export interface ItemEntry extends WidgetGridLimits {
   h: number;
   resizable: boolean;
   removable: boolean;
-  /** The place in the code of the child of the grid it comes from: what gives the declared order */
-  slot: number;
+  /** The child of the grid it comes from: what gives the declared order */
+  slot: SlotPlace;
+  /** Something in the DOM for every item, on the grid or not: the order of those of one child */
+  anchor: () => Node | null;
 }
 
 /** What of an item changes the layout, or what is said of it. */
-const pick = ({ label, w, h, slot }: ItemEntry) => ({ label, w, h, slot });
+const pick = ({ label, w, h, slot }: ItemEntry) => ({ label, w, h, ...slot });
 
 export type HoldKind = 'move' | 'resize';
 
@@ -166,7 +169,7 @@ export interface EngineState extends Saved {
   /** What the pointer does, once the grid is on the page */
   gestures: Gestures | null;
   /** Where the gallery wants the preview of each widget */
-  slots: Readonly<Record<string, HTMLElement>>;
+  slots: ReadonlyMap<string, HTMLElement>;
   message: string;
   /** What is said, and what the gallery has written on it */
   labels: WidgetGridLabels;
@@ -175,6 +178,8 @@ export interface EngineState extends Saved {
 /** What draws the grid: told before and after every change that moves a tile. */
 export interface EngineView {
   capture: () => void;
+  /** The app gives another layout, which is not its answer to a change */
+  replace: () => void;
   /** The tiles are about to stop swinging, all of them or one */
   still: (id?: string) => void;
   focus: (id: string | null) => void;
@@ -263,7 +268,7 @@ export class WidgetGridEngine {
       declared: 0,
       metrics: null,
       gestures: null,
-      slots: {},
+      slots: new Map(),
       message: '',
       labels: DEFAULT_LABELS,
     };
@@ -317,9 +322,10 @@ export class WidgetGridEngine {
     if (!sameSaved(saved, state)) {
       // An answer, maybe with a correction, or late; anything else is another layout, with no past.
       const { asked } = this;
-      const answers = asked && (asked.waiting || sameSaved(saved, asked.saved));
-      this.history = answers ? asked.history : { past: [], future: [] };
-      message = answers ? asked.message : null;
+      const taken = asked !== null && sameSaved(saved, asked.saved);
+      this.history = asked && (taken || asked.waiting) ? asked.history : { past: [], future: [] };
+      message = taken ? asked.message : null;
+      if (!asked) this.view?.replace();
       this.asked = null;
       Object.assign(change, saved, IDLE);
       moves = true;
@@ -395,19 +401,28 @@ export class WidgetGridEngine {
 
   /** Where a gallery shows the preview of a widget, which the widget itself draws there. */
   setSlot(id: string, element: HTMLElement) {
-    this.set({ slots: { ...this.state.slots, [id]: element } });
+    this.set({ slots: new Map(this.state.slots).set(id, element) });
     return () => {
-      if (this.state.slots[id] !== element) return;
-      const { [id]: _gone, ...slots } = this.state.slots;
+      if (this.state.slots.get(id) !== element) return;
+      const slots = new Map(this.state.slots);
+      slots.delete(id);
       this.set({ slots });
     };
   }
 
   /* ---- What is on the grid ---- */
 
-  /** The declared items in the order of the code. Those of one child are in the order they came. */
+  /**
+   * The declared items in the order of the code: child by child, and those of one child, which the
+   * grid never sorts, as they are on the page.
+   */
   private declared(): ItemEntry[] {
-    return [...this.items.values()].sort((a, b) => a.slot - b.slot);
+    return [...this.items.values()].sort((a, b) => {
+      if (a.slot.key !== b.slot.key) return a.slot.index - b.slot.index;
+      const [from, to] = [a.anchor(), b.anchor()];
+      if (!from || !to) return 0;
+      return from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+    });
   }
 
   /** The layout of a grid that has none yet. */
@@ -415,11 +430,13 @@ export class WidgetGridEngine {
     return this.declared().map(({ id, w, h }) => ({ id, w, h }));
   }
 
-  /** The items of each child of the grid. */
-  slots(): Map<number, string[]> {
-    const slots = new Map<number, string[]>();
-    this.items.forEach(({ id, slot }) => slots.set(slot, [...(slots.get(slot) ?? []), id]));
-    return slots;
+  /** The items of each child of the grid, by its key. */
+  children(): Map<string, string[]> {
+    const children = new Map<string, string[]>();
+    this.items.forEach(({ id, slot: { key } }) =>
+      children.set(key, [...(children.get(key) ?? []), id])
+    );
+    return children;
   }
 
   /** What is saved, or about to be: two changes in a row are both kept. */
@@ -457,6 +474,11 @@ export class WidgetGridEngine {
   /** The order the page is written in, null when it is the one of the code. It reads the same on the server. */
   order(): string[] | null {
     return this.savedAt(this.state.level)?.map(({ id }) => id) ?? null;
+  }
+
+  /** A component may have sorted its own items since, and nobody says so: a change starts from the page. */
+  private look() {
+    this.seen = null;
   }
 
   /** The tiles on screen, in order. */
@@ -558,6 +580,7 @@ export class WidgetGridEngine {
   }
 
   private leave(ids: string[]) {
+    ids.forEach((id) => this.view?.still(id));
     if (ids.length) {
       setTimeout(() => {
         this.set({ leaving: this.state.leaving.filter((id) => !ids.includes(id)) });
@@ -584,11 +607,20 @@ export class WidgetGridEngine {
     if (asks) {
       // A controlled grid keeps showing the change until the app has had the time to take it.
       change.draft = shown;
-      const asked: Asked = { saved: next, history, waiting: true, message: null };
+      const saved: Saved = {
+        layout: options.layout === undefined ? (change.layout ?? state.layout) : layout,
+        layouts: next.layouts,
+      };
+      const asked: Asked = { saved, history, waiting: true, message: null };
       this.asked = asked;
       requestAnimationFrame(() => {
         asked.waiting = false;
-        if (this.asked === asked && !this.state.held) this.set({ draft: null }, true);
+        if (this.asked !== asked) return;
+        // A change and its undo in a row: the app is where it was, and there is no answer to wait for.
+        const taken = sameSaved(saved, this.state);
+        if (taken) this.history = history;
+        if (!this.state.held) this.set({ draft: null }, true);
+        if (taken && asked.message) this.say(asked.message);
       });
     } else {
       this.history = history;
@@ -726,6 +758,7 @@ export class WidgetGridEngine {
 
   hold(id: string, kind: HoldKind, by: HoldBy, isNew = false) {
     this.drop();
+    this.look();
     this.view?.still(id);
     const draft = isNew ? this.withNew(id, Infinity) : this.visible(this.saved());
     const active = isNew ? this.state.active : id;
@@ -765,6 +798,7 @@ export class WidgetGridEngine {
 
   /** Lets the tile go back where it was. */
   cancel(announce = false) {
+    this.look();
     const { held } = this.state;
     if (!held) return;
     this.set({ ...IDLE, ...(held.isNew && { leaving: this.leave([held.id]) }) }, true);

@@ -333,6 +333,7 @@ export class Gestures {
       seen: '',
     };
     this.scrollers = scrollParents(view.grid);
+    capture(view.grid, press.pointerId);
     engine.hold(id, press.kind, 'drag', !!source);
     if (!source) view.focus(id);
     view.onFrame = this.onFrame;
@@ -477,9 +478,20 @@ function scrollParents(element: Element): Element[] {
   return result;
 }
 
+/** Without it an iframe under the pointer takes its events, and the release is never heard of. */
+function capture(element: HTMLElement, pointerId: number) {
+  try {
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    // The pointer is gone, or an event made by a script has none.
+  }
+}
+
 /** The bar of something that scrolls: dragging it moves no pointer that the page hears of. */
 function onScrollbar({ clientX, clientY }: PointerEvent, target: Element) {
   const { clientWidth, clientHeight, scrollWidth, scrollHeight, clientLeft, clientTop } = target;
+  // Inline text has no box of its own to scroll, and in Firefox a `scrollWidth` all the same.
+  if (!clientWidth && !clientHeight) return false;
   if (scrollWidth <= clientWidth && scrollHeight <= clientHeight) return false;
   const rect = target.getBoundingClientRect();
   const scale = rect.width / (target as HTMLElement).offsetWidth || 1;
