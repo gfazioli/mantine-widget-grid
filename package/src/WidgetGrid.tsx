@@ -337,7 +337,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
   const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     onBlur?.(event);
     const { held } = engine.state;
-    const stays = grid.current!.contains(event.relatedTarget) || !document.hasFocus();
+    const stays = grid.current?.contains(event.relatedTarget) || !document.hasFocus();
     if (held && held.by !== 'drag' && !stays) engine.drop();
   };
 
