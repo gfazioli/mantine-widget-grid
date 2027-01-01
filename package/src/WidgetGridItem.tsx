@@ -146,13 +146,13 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   );
 
   const isTile = useEngine(engine, () => engine.isTile(id));
-  const preview = useEngine(engine, () => engine.state.slots.get(id));
+  const galleries = useEngine(engine, () => engine.state.slots.get(id));
 
   // Off the grid it keeps its place among those of its component, which is the order of the code.
   return (
     <>
       {isTile ? <Tile {...props} tile={tile} /> : <template ref={anchor} />}
-      {preview && createPortal(<Preview {...props} />, preview)}
+      {galleries?.map((slot, place) => createPortal(<Preview {...props} />, slot, `${place}`))}
     </>
   );
 });

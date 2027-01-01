@@ -257,7 +257,10 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
     const gestures = new Gestures(engine, view, () => options.current);
     const release = gestures.attach();
     const disconnect = engine.connect(view, gestures);
+    const observer = new MutationObserver(() => engine.reordered());
+    observer.observe(grid.current!, { childList: true });
     return () => {
+      observer.disconnect();
       release();
       disconnect();
       view.detach();
@@ -275,7 +278,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
       if (found && (found.key !== level || found.cols !== cols)) {
         engine.setLevel(found.key, found.cols);
       } else {
-        view.capture();
+        view.measureAll();
       }
       if (element.offsetWidth) engine.setMetrics(view.metrics());
     };
@@ -301,7 +304,7 @@ export const WidgetGrid = factory<WidgetGridFactory>((_props) => {
     useMemo(() => engine.children(), [engine, declared])
   );
 
-  useIsomorphicEffect(() => view.settle(), [view, arrangement, sorted]);
+  useIsomorphicEffect(() => view.settle(arrangement), [view, arrangement, sorted]);
 
   useIsomorphicEffect(() => {
     view.calm();
