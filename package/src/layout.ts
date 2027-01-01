@@ -1,3 +1,5 @@
+import { clamp } from '@mantine/hooks';
+
 /** One tile of a layout: which it is and how many columns and rows it takes. */
 export interface WidgetGridLayoutItem {
   id: string;
@@ -35,17 +37,10 @@ export interface Metrics {
   width: number;
 }
 
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-/**
- * Where `grid-auto-flow: row dense` puts each tile: in order, the first free place from the top.
- * The browser lays the grid out, this answers "where would it land" without touching the page.
- */
-export function pack(layout: WidgetGridLayout, cols: number): Map<string, Cell> {
+/** Gives tiles their place one by one: the first free one from the top. */
+function packer(cols: number) {
   const taken = new Set<number>();
-  const cells = new Map<string, Cell>();
-
-  const fits = (x: number, y: number, w: number, h: number) => {
+  const fits = ({ x, y, w, h }: Cell) => {
     for (let row = y; row < y + h; row++) {
       for (let col = x; col < x + w; col++) {
         if (taken.has(row * cols + col)) return false;
@@ -53,35 +48,55 @@ export function pack(layout: WidgetGridLayout, cols: number): Map<string, Cell> 
     }
     return true;
   };
-
-  for (const { id, w: wanted, h } of layout) {
+  const find = ({ w: wanted, h }: { w: number; h: number }): Cell => {
     const w = clamp(wanted, 1, cols);
-    let place: Cell | undefined;
-    for (let y = 0; !place; y++) {
+    for (let y = 0; ; y++) {
       for (let x = 0; x + w <= cols; x++) {
-        if (fits(x, y, w, h)) {
-          place = { x, y, w, h };
-          break;
-        }
+        const cell = { x, y, w, h };
+        if (fits(cell)) return cell;
       }
     }
-    for (let row = place.y; row < place.y + h; row++) {
-      for (let col = place.x; col < place.x + w; col++) {
-        taken.add(row * cols + col);
-      }
+  };
+  const take = (cell: Cell) => {
+    for (let row = cell.y; row < cell.y + cell.h; row++) {
+      for (let col = cell.x; col < cell.x + cell.w; col++) taken.add(row * cols + col);
     }
-    cells.set(id, place);
-  }
+    return cell;
+  };
+  return { find, take };
+}
 
-  return cells;
+/**
+ * Where `grid-auto-flow: row dense` puts each tile: in order, the first free place from the top.
+ * The browser lays the grid out, this answers "where would it land" without touching the page.
+ */
+export function pack(layout: WidgetGridLayout, cols: number): Map<string, Cell> {
+  const { find, take } = packer(cols);
+  return new Map(layout.map((item) => [item.id, take(find(item))]));
+}
+
+/** Where the tile lands at each index it can have: the ones after it never change its place. */
+export function landings(layout: WidgetGridLayout, id: string, cols: number): Cell[] {
+  const { find, take } = packer(cols);
+  const item = layout.find((entry) => entry.id === id)!;
+  const cells = layout
+    .filter((entry) => entry !== item)
+    .map((other) => {
+      const cell = find(item);
+      take(find(other));
+      return cell;
+    });
+  return [...cells, find(item)];
 }
 
 /** Left and top of a cell in px, from the corner of the grid. */
 export function cellOrigin(cell: Cell, metrics: Metrics) {
   const { colWidth, colGap, rowHeight, rowGap, rtl, width } = metrics;
   const start = cell.x * (colWidth + colGap);
-  const tileWidth = cell.w * colWidth + (cell.w - 1) * colGap;
-  return { left: rtl ? width - start - tileWidth : start, top: cell.y * (rowHeight + rowGap) };
+  return {
+    left: rtl ? width - start - tileSize(cell, metrics).width : start,
+    top: cell.y * (rowHeight + rowGap),
+  };
 }
 
 /** Width and height of a tile in px. */
@@ -120,8 +135,7 @@ export function nearestIndex(
   let bestDistance = Infinity;
   let currentDistance = Infinity;
 
-  for (let index = 0; index < layout.length; index++) {
-    const cell = pack(moveTo(layout, id, index), metrics.cols).get(id)!;
+  landings(layout, id, metrics.cols).forEach((cell, index) => {
     const { left, top } = cellOrigin(cell, metrics);
     const distance = Math.hypot(left - point.left, top - point.top);
     if (index === current) currentDistance = distance;
@@ -129,7 +143,7 @@ export function nearestIndex(
       bestDistance = distance;
       best = index;
     }
-  }
+  });
 
   return currentDistance < bestDistance + HYSTERESIS ? current : best;
 }
@@ -157,25 +171,24 @@ export function indexTowards(
   cols: number
 ): number {
   const current = indexOf(layout, id);
-  const from = pack(layout, cols).get(id)!;
+  const cells = landings(layout, id, cols);
+  const from = cells[current];
   let best = current;
   let bestDistance = Infinity;
 
-  for (let index = 0; index < layout.length; index++) {
-    if (index === current) continue;
-    const distance = towards(from, pack(moveTo(layout, id, index), cols).get(id)!, direction);
+  cells.forEach((cell, index) => {
+    const distance = towards(from, cell, direction);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = index;
     }
-  }
+  });
   if (best !== current) return best;
 
   // At the end of a row: on to the next place in reading order.
   const step = direction === 'right' ? 1 : direction === 'left' ? -1 : 0;
-  for (let index = current + step; step && index >= 0 && index < layout.length; index += step) {
-    const to = pack(moveTo(layout, id, index), cols).get(id)!;
-    const ahead = (to.y - from.y) * cols + to.x - from.x;
+  for (let index = current + step; step && cells[index]; index += step) {
+    const ahead = (cells[index].y - from.y) * cols + cells[index].x - from.x;
     if (ahead * step > 0) return index;
   }
   return current;

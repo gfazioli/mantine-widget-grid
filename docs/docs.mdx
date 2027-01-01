@@ -136,8 +136,9 @@ grid.editing; // is the edit mode on
 grid.setEditing(true);
 grid.toggleEditing();
 
-grid.layout; // what is on the grid, in order
+grid.tiles; // what is on the grid, in order: { id, w, h }[]
 grid.available; // what is not: { id, label, w, h }[]
+grid.layout; // what onLayoutChange gives you, to save it at another moment
 
 grid.add('weather'); // last, with the size it had before it was removed
 grid.add('weather', 0); // first

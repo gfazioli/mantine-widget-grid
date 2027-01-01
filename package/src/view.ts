@@ -19,6 +19,8 @@ export interface TileElements {
   jiggler: HTMLElement;
 }
 
+export const isRtl = (element: Element) => getComputedStyle(element).direction === 'rtl';
+
 /** How far a tile is drawn from its cell, and how much larger. Everything here goes back to 0. */
 class Tile {
   /** Its cell, as it was last measured */
@@ -44,6 +46,10 @@ class Tile {
 
   get springs() {
     return [this.x, this.y, this.w, this.h];
+  }
+
+  stop() {
+    this.springs.forEach((spring) => spring.stop());
   }
 
   get still() {
@@ -163,10 +169,12 @@ export class GridView implements EngineView {
     target?.focus({ preventScroll: id === null || this.carry !== null });
   }
 
-  passFocus(from: string, to: string | null) {
+  passFocus(from: string, to: string | null, always: boolean) {
     const { activeElement } = document;
     const item = this.tiles.get(from)?.elements.item;
-    if (activeElement === document.body || item?.contains(activeElement)) this.focus(to);
+    // Safari gives no focus to a button that is clicked: what the user did with one still counts.
+    const lost = always && activeElement === document.body;
+    if (lost || item?.contains(activeElement)) this.focus(to);
   }
 
   holdFocus() {
@@ -271,15 +279,15 @@ export class GridView implements EngineView {
   }
 
   /** After the page has changed: every tile is still where it was, and sets off. */
-  settle(jump = false) {
+  settle() {
     const origin = this.origin();
     const { cols } = this.engine.state;
     const calm = prefersReducedMotion();
     // A new number of columns is worth a movement, any other change of width is not.
-    const still = jump || calm || (this.grid.offsetWidth !== this.width && cols === this.cols);
+    const still = calm || (this.grid.offsetWidth !== this.width && cols === this.cols);
     this.width = this.grid.offsetWidth;
     this.cols = cols;
-    this.rtl = getComputedStyle(this.grid).direction === 'rtl';
+    this.rtl = isRtl(this.grid);
     this.pin();
 
     // One that is back while it was going: it is measured in its cell.
@@ -301,7 +309,7 @@ export class GridView implements EngineView {
       const arrival = this.arrivals.get(id);
       this.arrivals.delete(id);
       if (!from || !to || still) {
-        tile.springs.forEach((spring) => spring.stop());
+        tile.stop();
         if (to && arrival && !still) this.fly(tile, arrival, to, origin);
         if (to && from && calm && (from.left !== to.left || from.top !== to.top)) fade(tile);
         return;
@@ -358,7 +366,7 @@ export class GridView implements EngineView {
       exit(tile.elements.jiggler);
     }
     tile.dropped = null;
-    tile.springs.forEach((spring) => spring.stop());
+    tile.stop();
     return true;
   }
 
@@ -420,7 +428,7 @@ export class GridView implements EngineView {
     const moving = carry.kind === 'move' ? speed : { x: 0, y: 0 };
     tile.x.release(moving.x, DROP);
     tile.y.release(moving.y, DROP);
-    if (prefersReducedMotion()) tile.springs.forEach((spring) => spring.stop());
+    if (prefersReducedMotion()) tile.stop();
     this.run();
   }
 

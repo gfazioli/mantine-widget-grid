@@ -1,3 +1,4 @@
+import { clamp } from '@mantine/hooks';
 import type { HoldKind, WidgetGridEngine } from './engine';
 import { clampSize, moveTo, nearestIndex, tileSize } from './layout';
 import { Speed } from './motion';
@@ -291,8 +292,9 @@ export class Gestures {
     const { engine } = this;
     engine.setEditing(true);
     const take = () => {
-      if (this.press === press && engine.state.editing) this.take(press);
-      else if (this.press === press) this.release();
+      if (this.press !== press) return;
+      if (engine.state.editing) this.take(press);
+      else this.release();
     };
     // A controlled grid is in the edit mode once the app has rendered.
     if (engine.state.editing) take();
@@ -315,7 +317,7 @@ export class Gestures {
       height: start.height * scale,
     };
     // A tile of the gallery is held at the same point of its preview, its name under it included.
-    const share = (value: number) => Math.min(1, Math.max(0, value));
+    const share = (value: number) => clamp(value, 0, 1);
     const grabX = (press.startX - from.left) / from.width;
     const grabY = (press.startY - from.top) / from.height;
     this.drag = {

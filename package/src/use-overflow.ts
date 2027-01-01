@@ -1,5 +1,5 @@
 import { useIsomorphicEffect } from '@mantine/hooks';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, [tabindex]';
 
@@ -9,7 +9,6 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, [t
  */
 export function useOverflow(ref: React.RefObject<HTMLElement | null>, children: React.ReactNode) {
   const [scrolls, setScrolls] = useState(false);
-  const [observer, setObserver] = useState<ResizeObserver | null>(null);
 
   useIsomorphicEffect(() => {
     const element = ref.current!;
@@ -21,22 +20,15 @@ export function useOverflow(ref: React.RefObject<HTMLElement | null>, children: 
       else delete element.dataset.overflow;
       setScrolls((start || end) && !element.querySelector(FOCUSABLE));
     };
-    const created = new ResizeObserver(read);
-    created.observe(element);
+    const observer = new ResizeObserver(read);
+    // What grows inside does not resize the element, so each of its children is watched too.
+    [element, ...element.children].forEach((node) => observer.observe(node));
     element.addEventListener('scroll', read, { passive: true });
-    setObserver(created);
     return () => {
-      created.disconnect();
+      observer.disconnect();
       element.removeEventListener('scroll', read);
     };
-  }, [ref]);
-
-  // What grows inside does not resize the element, so each of its children is watched.
-  useEffect(() => {
-    const nodes = [...(ref.current?.children ?? [])];
-    nodes.forEach((node) => observer?.observe(node));
-    return () => nodes.forEach((node) => observer?.unobserve(node));
-  }, [ref, observer, children]);
+  }, [ref, children]);
 
   return scrolls;
 }

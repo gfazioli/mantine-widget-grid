@@ -1,6 +1,7 @@
 import {
   clampSize,
   indexTowards,
+  landings,
   moveTo,
   nearestIndex,
   neighbour,
@@ -26,6 +27,19 @@ describe('pack', () => {
   it('gives a tile no more columns than there are', () => {
     const cell = pack(tiles(['a', 6, 2]), 2).get('a')!;
     expect(cell).toMatchObject({ x: 0, y: 0, w: 2, h: 2 });
+  });
+});
+
+describe('landings', () => {
+  it('says where a tile would be at every index, as packing each layout would', () => {
+    const sizes = [1, 2, 1, 3, 1, 1, 2, 4, 1, 2];
+    const layout = sizes.map((w, i) => ({ id: `${i}`, w, h: sizes[(i * 7 + 3) % 10] % 3 || 1 }));
+    for (const cols of [2, 4, 6]) {
+      layout.forEach(({ id }) => {
+        const each = layout.map((_, index) => pack(moveTo(layout, id, index), cols).get(id));
+        expect(landings(layout, id, cols)).toEqual(each);
+      });
+    }
   });
 });
 
