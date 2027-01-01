@@ -327,7 +327,8 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
               <div
                 {...getStyles('content', stylesApi)}
                 ref={content}
-                tabIndex={scrolls && !editing ? 0 : undefined}
+                // With nothing in it to focus, the keyboard scrolls it only if it takes the focus itself
+                {...(scrolls && !editing && { tabIndex: 0, role: 'group', 'aria-label': label })}
               >
                 {children}
               </div>

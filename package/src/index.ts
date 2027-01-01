@@ -1,4 +1,6 @@
 export { WidgetGrid } from './WidgetGrid';
+export { WidgetGridItem } from './WidgetGridItem';
+export { WidgetGridGallery } from './WidgetGridGallery';
 export { useWidgetGrid } from './use-widget-grid';
 
 export type {
@@ -15,6 +17,12 @@ export type {
   WidgetGridItemProps,
   WidgetGridItemStylesNames,
 } from './WidgetGridItem';
+export type {
+  WidgetGridGalleryBaseProps,
+  WidgetGridGalleryFactory,
+  WidgetGridGalleryProps,
+  WidgetGridGalleryStylesNames,
+} from './WidgetGridGallery';
 export type {
   WidgetGridItemInfo,
   WidgetGridLayouts,

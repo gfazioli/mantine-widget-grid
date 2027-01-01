@@ -181,7 +181,11 @@ export function indexTowards(
   return current;
 }
 
-/** The tile next to this one on that side. */
+/** How far two stretches of cells are from each other, 0 when they share one. */
+const gap = (from: number, length: number, to: number, toLength: number) =>
+  Math.max(0, to - (from + length - 1), from - (to + toLength - 1));
+
+/** The tile next to this one on that side: the nearest past its edge, in line with it first. */
 export function neighbour(
   layout: WidgetGridLayout,
   id: string,
@@ -191,10 +195,18 @@ export function neighbour(
   const cells = pack(layout, cols);
   const from = cells.get(id);
   if (!from) return null;
+  const sideways = direction === 'left' || direction === 'right';
+  const forward = direction === 'right' || direction === 'down';
   let best: string | null = null;
   let bestDistance = Infinity;
-  cells.forEach((cell, other) => {
-    const distance = other === id ? Infinity : towards(from, cell, direction);
+  cells.forEach((to, other) => {
+    const across = gap(from.x, from.w, to.x, to.w);
+    const down = gap(from.y, from.h, to.y, to.h);
+    const ahead = sideways ? across : down;
+    const aside = sideways ? down : across;
+    const isThere = ahead > 0 && (sideways ? to.x > from.x : to.y > from.y) === forward;
+    if (!isThere || (sideways && aside > 0)) return;
+    const distance = ahead * 2 + aside * 3 + Math.abs(sideways ? to.y - from.y : to.x - from.x) / 8;
     if (distance < bestDistance) {
       bestDistance = distance;
       best = other;
