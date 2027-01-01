@@ -106,8 +106,9 @@ export const WidgetGridItem = factory<WidgetGridItemFactory>((_props) => {
   const entry = useRef<ItemEntry | null>(null);
   useIsomorphicEffect(() => {
     const limits = { minW, maxW, minH, maxH };
+    const options = { id, label, w, h, ...limits, resizable, removable };
     entry.current = {
-      ...{ id, label, w, h, ...limits, resizable, removable },
+      ...options,
       anchor: () => tile.current ?? anchor.current,
     };
     engine.register(entry.current);
@@ -160,10 +161,10 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
     label = id,
     w = 1,
     h = 1,
-    minW: _minW,
-    maxW: _maxW,
-    minH: _minH,
-    maxH: _maxH,
+    minW,
+    maxW,
+    minH,
+    maxH,
     resizable = true,
     removable = true,
     children,
@@ -315,6 +316,8 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
           },
         ]}
         data-widget-grid-item={id}
+        // Escape is for the tile: a Modal around the grid stays open
+        data-mantine-stop-propagation={editing || undefined}
         onKeyDown={handleKeyDown}
         onFocus={(event) => {
           onFocus?.(event);
@@ -340,17 +343,25 @@ function Tile(props: WidgetGridItemProps & { tile: React.RefObject<HTMLDivElemen
                 tabIndex={-1}
                 aria-label={engine.labels.remove(label)}
                 data-widget-grid-remove
-                onClick={() => engine.remove(id)}
+                // The next tile may bring its badge under a double click
+                onClick={(event) => event.detail < 2 && engine.remove(id)}
               >
                 <span {...getStyles('removeIcon', stylesApi)} />
               </button>
             )}
-            {resizable && (
-              <div {...getStyles('resize', stylesApi)} aria-hidden data-widget-grid-resize>
+            {resizable && !(minW && minW === maxW && minH && minH === maxH) && (
+              <button
+                {...getStyles('resize', stylesApi)}
+                type="button"
+                tabIndex={-1}
+                aria-label={engine.labels.resize(label)}
+                data-widget-grid-resize
+                onClick={() => engine.nextSize(id)}
+              >
                 <span {...getStyles('resizeIcon', stylesApi)} />
-              </div>
+              </button>
             )}
-            <div {...getStyles('size', stylesApi)} aria-hidden>
+            <div {...getStyles('size', stylesApi)} dir="ltr" aria-hidden>
               {size}
             </div>
           </div>
