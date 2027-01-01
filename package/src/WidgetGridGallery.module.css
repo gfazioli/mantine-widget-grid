@@ -1,6 +1,7 @@
 .root {
   --_accent: color-mix(in srgb, var(--mantine-primary-color-filled) 70%, black);
   --_tray: var(--mantine-color-gray-1);
+  --_quiet: var(--mantine-color-gray-7);
 
   display: flex;
   gap: var(--mantine-spacing-md);
@@ -19,6 +20,7 @@
   @mixin dark {
     --_accent: color-mix(in srgb, var(--mantine-primary-color-filled) 60%, white);
     --_tray: var(--mantine-color-dark-8);
+    --_quiet: var(--mantine-color-dark-1);
   }
 
   &[data-orientation='vertical'] {
@@ -92,7 +94,7 @@
 }
 
 .size {
-  color: var(--mantine-color-dimmed);
+  color: var(--_quiet);
   font-weight: 400;
 }
 
@@ -102,7 +104,7 @@
   display: grid;
   place-items: center;
   min-height: 104px;
-  color: var(--mantine-color-dimmed);
+  color: var(--_quiet);
   font-size: var(--mantine-font-size-sm);
 }
 

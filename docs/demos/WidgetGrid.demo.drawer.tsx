@@ -56,7 +56,7 @@ function Demo() {
         onClose={() => grid.setEditing(false)}
         title="Add a widget"
         position="bottom"
-        size="auto"
+        size={240}
         withOverlay={false}
         lockScroll={false}
         trapFocus={false}
@@ -116,7 +116,7 @@ function Demo() {
         onClose={() => grid.setEditing(false)}
         title="Add a widget"
         position="bottom"
-        size="auto"
+        size={240}
         withOverlay={false}
         lockScroll={false}
         trapFocus={false}
