@@ -480,8 +480,12 @@ export class GridView implements EngineView {
       tile.drawn = true;
       const { style } = mover;
       if (tile.lifted) {
-        const { scale, left, top } = origin!;
-        style.transform = `translate3d(${left + box.left * scale}px, ${top + box.top * scale}px, 0)${scale === 1 ? '' : ` scale(${scale})`}`;
+        // On top of the page it leaves the transforms of its parents behind, and keeps their `zoom`.
+        const zoom = mover.currentCSSZoom ?? 1;
+        const scale = origin!.scale / zoom;
+        const left = origin!.left / zoom + box.left * scale;
+        const top = origin!.top / zoom + box.top * scale;
+        style.transform = `translate3d(${left}px, ${top}px, 0)${scale === 1 ? '' : ` scale(${scale})`}`;
         style.width = `${box.width}px`;
         style.height = `${box.height}px`;
       } else if (cell) {

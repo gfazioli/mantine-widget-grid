@@ -73,6 +73,7 @@ The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.cs
 - A cell on its way out or over the gallery keeps its place with `position: absolute`. With `display: none` its tile in the top layer goes too.
 - The order of the DOM follows the layout only outside the edit mode: a sort during a drag would reload an `iframe` and lose the focus.
 - Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
+- In the top layer a tile loses the transforms of its parents and keeps their CSS `zoom`: its place on screen is divided by `currentCSSZoom`.
 - `tan(atan2(100cqw, 300px))` is the scale of a preview, a length over a length with no unit: `calc(100cqw / 300px)` fails in Firefox.
 
 ## Testing
