@@ -193,6 +193,61 @@ describe('the layout', () => {
     expect(inPage()).toBe('cba');
   });
 
+  it('leaves the others where they are on the page when a widget appears among them', async () => {
+    let show!: (on: boolean) => void;
+    function App() {
+      const [on, setOn] = useState(false);
+      show = setOn;
+      return (
+        <WidgetGrid defaultLayout={[LAYOUT[2], LAYOUT[1], LAYOUT[0]]}>
+          {on && <Wrapped widget="x" />}
+          <Wrapped widget="a" />
+          <Wrapped widget="b" />
+          <Wrapped widget="c" />
+        </WidgetGrid>
+      );
+    }
+    const { container } = testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    const moved: Node[] = [];
+    const observer = new MutationObserver((all) =>
+      all.forEach((it) => moved.push(...it.removedNodes))
+    );
+    observer.observe(container.querySelector('[data-widget-grid]')!, { childList: true });
+    await act(async () => show(true));
+    expect(moved.filter((node) => node instanceof HTMLDivElement)).toEqual([]);
+    expect(inPage()).toBe('cba');
+    observer.disconnect();
+  });
+
+  it('knows the order of the items of one component, when they come and when they change place', () => {
+    let store!: WidgetGridStore;
+    let setIds!: (ids: string) => void;
+    function Mine() {
+      const [ids, set] = useState('abc');
+      setIds = set;
+      return [...ids].map((id) => <WidgetGrid.Item key={id} id={id} />);
+    }
+    function App() {
+      store = useWidgetGrid();
+      return (
+        <WidgetGrid store={store}>
+          <Mine />
+        </WidgetGrid>
+      );
+    }
+    testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    const order = () => store.tiles.map(({ id }) => id).join('');
+    act(() => setIds('axbc'));
+    expect(order()).toBe('axbc');
+    act(() => setIds('cxba'));
+    act(() => store.move('x', 0));
+    expect(order()).toBe('xcba');
+  });
+
   it('keeps every widget mounted when a grid with no layout gets one', () => {
     const mounted = jest.fn();
     function Widget() {
@@ -404,6 +459,24 @@ describe('a controlled layout', () => {
     expect(store.tiles).toEqual([LAYOUT[1], LAYOUT[2]]);
     act(() => store.undo());
     expect(store.tiles).toEqual(LAYOUT);
+  });
+
+  it('can redo what was made and undone in one go', () => {
+    let store!: WidgetGridStore;
+    function App() {
+      const [layout, setLayout] = useState(LAYOUT);
+      store = useWidgetGrid({ layout, onLayoutChange: setLayout });
+      return <WidgetGrid store={store}>{items}</WidgetGrid>;
+    }
+    testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    act(() => {
+      store.move('c', 0);
+      store.undo();
+    });
+    act(() => jest.advanceTimersByTime(20));
+    expect([store.tiles, store.canUndo, store.canRedo]).toEqual([LAYOUT, false, true]);
   });
 
   it('says when the app starts and ends the edit mode', () => {
@@ -771,6 +844,14 @@ describe('the gallery', () => {
     expect(queryByRole('button', { name: /^Add Delta/ })).toBeNull();
     fireEvent.click(getByRole('button', { name: /^Add Beta/ }), { detail: 1 });
     expect(getByText('Everything is on the grid')).toBeInTheDocument();
+  });
+
+  it('adds one widget with a double click, not the next one too', () => {
+    const { store, getByRole, order } = setup();
+    act(() => store.current.remove('b'));
+    fireEvent.click(getByRole('button', { name: /^Add Beta/ }), { detail: 1 });
+    fireEvent.click(getByRole('button', { name: /^Add Delta/ }), { detail: 2 });
+    expect(order()).toBe('acb');
   });
 
   it('shows the widget itself', () => {

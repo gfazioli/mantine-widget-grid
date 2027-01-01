@@ -1,11 +1,16 @@
 import React, { createContext, useMemo } from 'react';
 
-/** The place in the code of the child of the grid an item is in, which the item cannot know. */
-export const SlotContext = createContext(0);
-
-interface Slot {
+/** The child of the grid an item is in, which the item cannot know. */
+export interface SlotPlace {
+  /** Its own, whatever comes before it */
   key: string;
+  /** Its place in the code */
   index: number;
+}
+
+export const SlotContext = createContext<SlotPlace>({ key: '', index: 0 });
+
+interface Slot extends SlotPlace {
   /** Of an item, or of a component that hands its own on. Unknown until the item says it */
   id: string | undefined;
   node: React.ReactNode;
@@ -28,21 +33,21 @@ function slotsOf(children: React.ReactNode, within = '', slots: Slot[] = []): Sl
 export function useSlots(
   children: React.ReactNode,
   order: string[] | null,
-  ids: Map<number, string[]>
+  ids: Map<string, string[]>
 ) {
   const slots = useMemo(() => slotsOf(children), [children]);
   return useMemo(() => {
     const places = new Map(order?.map((id, index) => [id, index]));
-    const placeOf = ({ id, index }: Slot) =>
+    const placeOf = ({ id, key }: Slot) =>
       Math.min(
         places.size,
-        ...[id ?? '', ...(ids.get(index) ?? [])].map((it) => places.get(it) ?? places.size)
+        ...[id ?? '', ...(ids.get(key) ?? [])].map((it) => places.get(it) ?? places.size)
       );
     return [...slots]
       .sort((a, b) => placeOf(a) - placeOf(b))
-      .map(({ key, index, node }) => (
-        <SlotContext value={index} key={key}>
-          {node}
+      .map((slot) => (
+        <SlotContext value={slot} key={slot.key}>
+          {slot.node}
         </SlotContext>
       ));
   }, [slots, order?.join('\n'), ids]);

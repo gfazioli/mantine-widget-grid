@@ -73,7 +73,33 @@ export const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function enter(element: HTMLElement) {
+/** The angle of a tile that was cut short while it jiggled. */
+interface Swing {
+  rotate: string;
+  translate: string;
+}
+
+function placesIn(gallery: HTMLElement) {
+  const { left, top, width } = gallery.getBoundingClientRect();
+  const scale = width / gallery.offsetWidth || 1;
+  return new Map(
+    [...gallery.children].map((entry) => {
+      const rect = entry.getBoundingClientRect();
+      return [entry, { x: (rect.left - left) / scale, y: (rect.top - top) / scale }] as const;
+    })
+  );
+}
+
+/** From where it was to its new place. */
+function glide(element: Element, x: number, y: number) {
+  if (Math.hypot(x, y) < 1) return;
+  element.animate?.([{ translate: `${x}px ${y}px` }, { translate: '0px' }], {
+    duration: 260,
+    easing: 'cubic-bezier(.3, .8, .4, 1)',
+  });
+}
+
+function enter(element: Element) {
   element.animate?.(
     prefersReducedMotion()
       ? [{ opacity: 0 }, { opacity: 1 }]
@@ -92,13 +118,16 @@ function fade({ elements }: Tile) {
   elements.mover.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 150 });
 }
 
-function exit(element: HTMLElement): Animation | undefined {
+/** How long after it is on screen the grid still takes another layout as its first one. */
+const YOUNG = 300;
+
+function exit(element: HTMLElement, swing?: Swing): Animation | undefined {
   const still = prefersReducedMotion();
   const scale = parseFloat(getComputedStyle(element).scale) || 1;
   return element.animate?.(
     [
-      { opacity: 1, scale },
-      { opacity: 0, scale: still ? scale : scale * 0.6 },
+      { opacity: 1, scale, ...swing },
+      { opacity: 0, scale: still ? scale : scale * 0.6, ...swing },
     ],
     { duration: still ? 100 : 180, easing: 'ease-in', fill: 'forwards' }
   );
@@ -132,7 +161,9 @@ export class GridView implements EngineView {
   root!: HTMLElement;
   private readonly engine: WidgetGridEngine;
   private readonly tiles = new Map<string, Tile>();
-  private readonly swinging = new Map<HTMLElement, { rotate: string; translate: string }>();
+  private readonly swinging = new Map<HTMLElement, Swing>();
+  /** Where the previews of each gallery were, from its corner */
+  private readonly shelves = new Map<HTMLElement, ReturnType<typeof placesIn>>();
   private frame = 0;
   private ticking = false;
   private time = 0;
@@ -143,6 +174,10 @@ export class GridView implements EngineView {
   private readonly known = new WeakMap<HTMLElement, Tile>();
   /** The first layout is on screen: what comes after has an entrance */
   private ready = false;
+  /** An app that reads its saved layout in an effect gives it once the first one is on screen */
+  private young = 0;
+  /** The tiles are at their places at once */
+  private jump = false;
   private pinned = false;
   private hadFocus = false;
   /** What had the focus last in a tile, or in a menu of its widget, wherever its portal is */
@@ -167,7 +202,7 @@ export class GridView implements EngineView {
     tile.elements = elements;
     this.known.set(elements.item, tile);
     this.tiles.set(id, tile);
-    if (!known && this.ready && this.carry?.id !== id) enter(elements.jiggler);
+    if (!known && this.ready && !this.jump && this.carry?.id !== id) enter(elements.jiggler);
     return () => {
       if (this.tiles.get(id) === tile) this.tiles.delete(id);
     };
@@ -214,6 +249,7 @@ export class GridView implements EngineView {
     this.frame = 0;
     this.carry = null;
     this.ready = false;
+    window.clearTimeout(this.young);
   }
 
   /* ---- Measures ---- */
@@ -283,6 +319,12 @@ export class GridView implements EngineView {
       tile.cell = this.measure(tile, origin);
     });
     this.width = this.grid.offsetWidth;
+    this.engine.galleries.forEach((gallery) => this.shelves.set(gallery, placesIn(gallery)));
+  }
+
+  /** Another layout from the app. Right after the first one it is the one to start with. */
+  replace() {
+    this.jump = this.young !== 0;
   }
 
   /** The next tile with this id comes from there, as small as it is there. */
@@ -301,7 +343,7 @@ export class GridView implements EngineView {
     const { cols } = this.engine.state;
     const calm = prefersReducedMotion();
     // A new number of columns is worth a movement, any other change of width is not.
-    const still = calm || (this.grid.offsetWidth !== this.width && cols === this.cols);
+    const still = calm || this.jump || (this.grid.offsetWidth !== this.width && cols === this.cols);
     this.width = this.grid.offsetWidth;
     this.cols = cols;
     this.rtl = isRtl(this.grid);
@@ -330,7 +372,8 @@ export class GridView implements EngineView {
       if (!from || !to || still) {
         tile.stop();
         if (to && arrival && !still) this.fly(tile, arrival, to, origin);
-        if (to && from && calm && (from.left !== to.left || from.top !== to.top)) fade(tile);
+        const moved = to && from && (from.left !== to.left || from.top !== to.top);
+        if (moved && calm && !this.jump) fade(tile);
         return;
       }
       tile.x.value += this.start(from) - this.start(to);
@@ -338,10 +381,28 @@ export class GridView implements EngineView {
       tile.w.value += from.width - to.width;
       tile.h.value += from.height - to.height;
     });
-    this.ready = true;
+    if (!this.ready) {
+      this.ready = true;
+      this.young = window.setTimeout(() => (this.young = 0), YOUNG);
+    }
+    this.jump = false;
+    this.shelve();
     this.calm();
     this.draw();
     this.run();
+  }
+
+  /** In a gallery a preview that comes back grows in its place, and the others make room. */
+  private shelve() {
+    this.shelves.forEach((before, gallery) => {
+      if (!gallery.isConnected) return;
+      placesIn(gallery).forEach((to, entry) => {
+        const from = before.get(entry);
+        if (!from) enter(entry);
+        else if (!prefersReducedMotion()) glide(entry, from.x - to.x, from.y - to.y);
+      });
+    });
+    this.shelves.clear();
   }
 
   /** From the gallery to its cell, as small as it was there and then as big as it is. */
@@ -384,7 +445,8 @@ export class GridView implements EngineView {
       tile.placed = true;
       // A menu in it that closes now does not get the focus back.
       tile.elements.item.inert = true;
-      tile.exit = exit(tile.elements.jiggler);
+      tile.exit = exit(tile.elements.jiggler, this.swinging.get(tile.elements.jiggler));
+      this.swinging.delete(tile.elements.jiggler);
     }
     tile.dropped = null;
     tile.stop();

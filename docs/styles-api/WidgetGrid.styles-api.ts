@@ -31,7 +31,12 @@ export const WidgetGridStylesApi: StylesApiData<WidgetGridFactory> = {
 
   modifiers: [
     { modifier: 'data-editing', selector: 'root', condition: 'Edit mode' },
-    { modifier: 'data-dragging', selector: 'root', condition: 'A tile is in hand' },
+    {
+      modifier: 'data-dragging',
+      selector: 'root',
+      condition: 'A tile is in hand',
+      value: '`move` or `resize`',
+    },
     { modifier: 'data-jiggle', selector: 'root', condition: 'jiggle prop is set' },
     { modifier: 'data-variant', selector: ['root', 'preview'], value: 'Value of variant' },
     {

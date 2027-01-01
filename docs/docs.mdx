@@ -125,7 +125,7 @@ An `id` that is no longer in your code stays in the saved layout and is not draw
 
 To keep the layout in your own state pass `layout` and `onLayoutChange`, as above. To only give a start use `defaultLayout`. With neither, every item is on the grid in the order of your code. The edit mode has the same pair, `editing` and `onEditingChange`, and `defaultEditing`.
 
-With your own state you can also say no: leave `layout` as it was and the tiles go back. That is how to ask before a widget is removed.
+With your own state you can also say no: leave `layout` as it was and the tiles go back. That is how to ask before a widget is removed. So give the new layout to your state at once and send it to your server after: a grid that waits for the answer of a server has already gone back.
 
 ## The store
 
