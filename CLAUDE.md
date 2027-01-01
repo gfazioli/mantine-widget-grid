@@ -79,6 +79,9 @@ The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.cs
 - The pointer is captured by the grid during a drag: released over an `iframe` it would never end.
 - In Firefox inline text has a `scrollWidth` and no `clientWidth`: it is not something that scrolls.
 - A saved layout read in an effect (`useLocalStorage`) comes one render after the mount: for 300ms another layout from the app is where the tiles start, not where they go.
+- `settle` runs only for the arrangement that was rendered last: with props on the grid itself the engine is one ahead for a render, and a settle there would use up what was measured.
+- A finger held for 150ms has the tile in hand, and lets go of it as a drag: with no movement it is still a tap (`end`), and the browser's own click was swallowed.
+- Nobody says that a component of the app has sorted its own items: a `MutationObserver` on the grid does (`reordered`).
 - Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
 - In the top layer a tile loses the transforms of its parents and keeps their CSS `zoom`: its place on screen is divided by `currentCSSZoom`.
 - `tan(atan2(100cqw, 300px))` is the scale of a preview, a length over a length with no unit: `calc(100cqw / 300px)` fails in Firefox.

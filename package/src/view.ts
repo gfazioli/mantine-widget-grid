@@ -118,7 +118,7 @@ function fade({ elements }: Tile) {
   elements.mover.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 150 });
 }
 
-/** How long after it is on screen the grid still takes another layout as its first one. */
+/** How long after the mount another layout from the app is still the one to start with. */
 const YOUNG = 300;
 
 function exit(element: HTMLElement, swing?: Swing): Animation | undefined {
@@ -193,6 +193,7 @@ export class GridView implements EngineView {
   attach(root: HTMLElement, grid: HTMLElement) {
     this.root = root;
     this.grid = grid;
+    this.young = window.setTimeout(() => (this.young = 0), YOUNG);
   }
 
   add(id: string, elements: TileElements) {
@@ -313,12 +314,18 @@ export class GridView implements EngineView {
   /* ---- Changes of the layout ---- */
 
   /** Before the page changes: where every cell is. */
-  capture() {
+  /** Where every tile is, for the next time it moves. */
+  measureAll() {
     const origin = this.origin();
     this.tiles.forEach((tile) => {
       tile.cell = this.measure(tile, origin);
     });
     this.width = this.grid.offsetWidth;
+  }
+
+  /** The layout is about to change: the page is still as it was. */
+  capture() {
+    this.measureAll();
     this.engine.galleries.forEach((gallery) => this.shelves.set(gallery, placesIn(gallery)));
   }
 
@@ -338,7 +345,9 @@ export class GridView implements EngineView {
   }
 
   /** After the page has changed: every tile is still where it was, and sets off. */
-  settle() {
+  settle(arrangement: number) {
+    // Props that changed in this render: the page has them at the next one, which comes at once.
+    if (arrangement !== this.engine.state.arrangement) return;
     const origin = this.origin();
     const { cols } = this.engine.state;
     const calm = prefersReducedMotion();
@@ -381,10 +390,7 @@ export class GridView implements EngineView {
       tile.w.value += from.width - to.width;
       tile.h.value += from.height - to.height;
     });
-    if (!this.ready) {
-      this.ready = true;
-      this.young = window.setTimeout(() => (this.young = 0), YOUNG);
-    }
+    this.ready = true;
     this.jump = false;
     this.shelve();
     this.calm();

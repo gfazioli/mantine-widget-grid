@@ -221,7 +221,7 @@ describe('the layout', () => {
     observer.disconnect();
   });
 
-  it('knows the order of the items of one component, when they come and when they change place', () => {
+  it('knows the order of the items of one component, when they come and when they change place', async () => {
     let store!: WidgetGridStore;
     let setIds!: (ids: string) => void;
     function Mine() {
@@ -241,9 +241,10 @@ describe('the layout', () => {
       wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
     });
     const order = () => store.tiles.map(({ id }) => id).join('');
-    act(() => setIds('axbc'));
+    await act(async () => setIds('axbc'));
     expect(order()).toBe('axbc');
-    act(() => setIds('cxba'));
+    await act(async () => setIds('cxba'));
+    expect(order()).toBe('cxba');
     act(() => store.move('x', 0));
     expect(order()).toBe('xcba');
   });
@@ -844,6 +845,33 @@ describe('the gallery', () => {
     expect(queryByRole('button', { name: /^Add Delta/ })).toBeNull();
     fireEvent.click(getByRole('button', { name: /^Add Beta/ }), { detail: 1 });
     expect(getByText('Everything is on the grid')).toBeInTheDocument();
+  });
+
+  it('draws the widgets in every gallery of the store', () => {
+    let store!: WidgetGridStore;
+    let setBoth!: (both: boolean) => void;
+    function App() {
+      store = useWidgetGrid({ defaultLayout: [] });
+      const [both, set] = useState(true);
+      setBoth = set;
+      return (
+        <>
+          <WidgetGrid store={store}>
+            <WidgetGrid.Item id="a">Inside a</WidgetGrid.Item>
+          </WidgetGrid>
+          <WidgetGrid.Gallery store={store} />
+          {both && <WidgetGrid.Gallery store={store} orientation="vertical" />}
+        </>
+      );
+    }
+    const { queryAllByText } = testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    expect(queryAllByText('Inside a')).toHaveLength(2);
+    act(() => setBoth(false));
+    expect(queryAllByText('Inside a')).toHaveLength(1);
+    act(() => store.add('a'));
+    expect(queryAllByText('Inside a')).toHaveLength(1);
   });
 
   it('adds one widget with a double click, not the next one too', () => {

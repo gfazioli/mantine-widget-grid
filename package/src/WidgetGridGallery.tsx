@@ -175,9 +175,11 @@ function GalleryTile({ engine, item, labels, scale, getStyles, onAdd }: GalleryT
       onPointerDown={(event) =>
         engine.state.gestures?.pull(event.nativeEvent, id, preview.current!)
       }
-      onClick={({ detail }) => {
+      onClick={({ detail, nativeEvent }) => {
         // The second click of two would add the one that has taken its place.
-        if (detail < 2) onAdd(preview.current!.getBoundingClientRect(), detail === 0);
+        if (detail > 1) return;
+        if (detail) engine.state.gestures?.added(nativeEvent);
+        onAdd(preview.current!.getBoundingClientRect(), detail === 0);
       }}
     >
       <div

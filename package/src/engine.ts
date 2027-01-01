@@ -169,7 +169,7 @@ export interface EngineState extends Saved {
   /** What the pointer does, once the grid is on the page */
   gestures: Gestures | null;
   /** Where the gallery wants the preview of each widget */
-  slots: ReadonlyMap<string, HTMLElement>;
+  slots: ReadonlyMap<string, readonly HTMLElement[]>;
   message: string;
   /** What is said, and what the gallery has written on it */
   labels: WidgetGridLabels;
@@ -333,7 +333,8 @@ export class WidgetGridEngine {
 
     if (options.editing !== undefined && options.editing !== state.editing) {
       if (!options.editing) {
-        this.drop();
+        // A new layout from the app comes before what is in hand.
+        if (!moves) this.drop();
         this.view?.still();
       }
       this.view?.holdFocus();
@@ -401,11 +402,14 @@ export class WidgetGridEngine {
 
   /** Where a gallery shows the preview of a widget, which the widget itself draws there. */
   setSlot(id: string, element: HTMLElement) {
-    this.set({ slots: new Map(this.state.slots).set(id, element) });
+    this.set({
+      slots: new Map(this.state.slots).set(id, [...(this.state.slots.get(id) ?? []), element]),
+    });
     return () => {
-      if (this.state.slots.get(id) !== element) return;
       const slots = new Map(this.state.slots);
-      slots.delete(id);
+      const left = slots.get(id)?.filter((other) => other !== element);
+      if (left?.length) slots.set(id, left);
+      else slots.delete(id);
       this.set({ slots });
     };
   }
@@ -476,9 +480,11 @@ export class WidgetGridEngine {
     return this.savedAt(this.state.level)?.map(({ id }) => id) ?? null;
   }
 
-  /** A component may have sorted its own items since, and nobody says so: a change starts from the page. */
-  private look() {
-    this.seen = null;
+  /** The page has other children, or in another order: a component may have sorted its own items. */
+  reordered() {
+    if (this.state.draft || this.savedAt(this.state.level)) return;
+    if (sameLayout(this.written(), this.current())) return;
+    this.set({ declared: this.state.declared + 1 });
   }
 
   /** The tiles on screen, in order. */
@@ -758,7 +764,6 @@ export class WidgetGridEngine {
 
   hold(id: string, kind: HoldKind, by: HoldBy, isNew = false) {
     this.drop();
-    this.look();
     this.view?.still(id);
     const draft = isNew ? this.withNew(id, Infinity) : this.visible(this.saved());
     const active = isNew ? this.state.active : id;
@@ -798,7 +803,6 @@ export class WidgetGridEngine {
 
   /** Lets the tile go back where it was. */
   cancel(announce = false) {
-    this.look();
     const { held } = this.state;
     if (!held) return;
     this.set({ ...IDLE, ...(held.isNew && { leaving: this.leave([held.id]) }) }, true);

@@ -37,6 +37,8 @@ const TOUCH_HOLD = 150;
 const SLOP: Record<string, number> = { mouse: 5, pen: 8, touch: 10 };
 /** How far it has to go to take a tile in the edit mode. */
 const TAKE = 4;
+/** A second press this soon after one in the gallery, and as near, is the same double click. */
+const DOUBLE_CLICK = 500;
 /** Past half a cell, and this much more, a tile being resized takes another column or row. */
 const SIZE_HYSTERESIS = 8;
 const SCROLL_EDGE = 56;
@@ -63,14 +65,19 @@ interface Press {
   source: HTMLElement | null;
   /** The press turns the edit mode on */
   starts: boolean;
+  /** However long it lasts, it takes nothing: it is for a button, or for the tile already in hand */
+  tapOnly: boolean;
+  since: number;
   timer: number;
 }
 
-type From = Pick<Press, 'id' | 'kind' | 'source' | 'starts'>;
+type From = Pick<Press, 'id' | 'kind' | 'source' | 'starts'> & Partial<Pick<Press, 'tapOnly'>>;
 
 interface Drag extends Press {
   speed: Speed;
   moved: boolean;
+  /** A tap had already picked it up */
+  again: boolean;
   /** Where the pointer has the tile, in px of the tile */
   grabX: number;
   grabY: number;
@@ -158,11 +165,14 @@ export class Gestures {
     if (target.closest('[data-widget-grid]') !== view.grid) return;
     const item = target.closest<HTMLElement>('[data-widget-grid-item]');
     const id = item?.dataset.widgetGridItem;
-    if (!item || !id) return;
+    if (!item || !id || this.isEcho(event)) return;
 
     if (engine.state.editing) {
       const kind = target.closest('[data-widget-grid-resize]') ? 'resize' : 'move';
-      this.start(event, { id, kind, source: null, starts: false });
+      const { held } = engine.state;
+      const tapOnly =
+        target.closest('[data-widget-grid-remove]') !== null || (held !== null && held.id !== id);
+      this.start(event, { id, kind, source: null, starts: false, tapOnly });
     } else if (
       this.options().longPress &&
       engine.canStart() &&
@@ -178,6 +188,7 @@ export class Gestures {
     this.release();
     const touch = event.pointerType === 'touch';
     const press: Press = {
+      tapOnly: false,
       ...from,
       pointerId: event.pointerId,
       touch,
@@ -186,6 +197,7 @@ export class Gestures {
       startY: event.clientY,
       x: event.clientX,
       y: event.clientY,
+      since: performance.now(),
       timer: 0,
     };
     this.press = press;
@@ -196,7 +208,7 @@ export class Gestures {
         navigator.vibrate?.(10);
         this.begin(press);
       }, LONG_PRESS_DELAY);
-    } else if (touch && press.kind === 'move') {
+    } else if (touch && press.kind === 'move' && !press.tapOnly) {
       press.timer = window.setTimeout(() => this.begin(press), TOUCH_HOLD);
     }
   }
@@ -248,6 +260,19 @@ export class Gestures {
   private onPointerCancel = (event: PointerEvent) => {
     if ((this.drag ?? this.press)?.pointerId === event.pointerId) this.cancel();
   };
+
+  /** A press in the gallery has added a widget, which may now be under the pointer. */
+  added({ clientX, clientY }: { clientX: number; clientY: number }) {
+    this.addition = { x: clientX, y: clientY, until: performance.now() + DOUBLE_CLICK };
+  }
+
+  private addition: { x: number; y: number; until: number } | null = null;
+
+  private isEcho({ clientX, clientY }: PointerEvent) {
+    const { addition } = this;
+    if (!addition || performance.now() > addition.until) return false;
+    return Math.hypot(clientX - addition.x, clientY - addition.y) <= SLOP.mouse;
+  }
 
   /** A tap is the way to move a tile for who cannot drag: one picks it up, the next says where. */
   private tap({ id }: Press) {
@@ -325,6 +350,7 @@ export class Gestures {
       ...press,
       speed: new Speed(),
       moved: false,
+      again: engine.state.held?.id === id,
       start,
       grabX: (source ? share(grabX) : grabX) * start.width,
       grabY: (source ? share(grabY) : grabY) * start.height,
@@ -436,9 +462,15 @@ export class Gestures {
   }
 
   private end() {
-    if (this.engine.state.held) this.follow();
+    const { drag, engine } = this;
+    if (engine.state.held) this.follow();
     this.finish();
-    this.engine.drop();
+    // A finger that went nowhere was a tap, if a slow one.
+    const tapped = drag?.touch && !drag.moved && !drag.starts && drag.kind === 'move';
+    if (tapped && drag.source) engine.arrange(engine.withNew(drag.id, Infinity));
+    engine.drop();
+    const short = drag && performance.now() - drag.since < LONG_PRESS_DELAY;
+    if (tapped && !drag.source && short && !drag.again) this.tap(drag);
   }
 
   cancel() {
