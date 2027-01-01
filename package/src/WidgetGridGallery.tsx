@@ -1,0 +1,192 @@
+import {
+  Box,
+  factory,
+  useProps,
+  useStyles,
+  type BoxProps,
+  type ElementProps,
+  type Factory,
+  type StylesApiProps,
+} from '@mantine/core';
+import { useMergedRef } from '@mantine/hooks';
+import React, { useCallback, useEffect, useRef } from 'react';
+import type { WidgetGridEngine, WidgetGridItemInfo, WidgetGridStore } from './engine';
+import { tileSize } from './layout';
+import { useEngine } from './use-widget-grid';
+import classes from './WidgetGridGallery.module.css';
+
+export type WidgetGridGalleryStylesNames =
+  | 'root'
+  | 'item'
+  | 'tile'
+  | 'preview'
+  | 'label'
+  | 'size'
+  | 'empty';
+
+export interface WidgetGridGalleryBaseProps {
+  /** What `useWidgetGrid` returns, the same that the grid has */
+  store: WidgetGridStore;
+
+  /** The widgets are in a row that scrolls sideways, or one under the other, `'horizontal'` by default */
+  orientation?: 'horizontal' | 'vertical';
+
+  /** How big the previews are next to the widgets, `0.5` by default. They get smaller where there is no room */
+  scale?: number;
+}
+
+export interface WidgetGridGalleryProps
+  extends
+    BoxProps,
+    WidgetGridGalleryBaseProps,
+    StylesApiProps<WidgetGridGalleryFactory>,
+    ElementProps<'ul', keyof WidgetGridGalleryBaseProps> {}
+
+export type WidgetGridGalleryFactory = Factory<{
+  props: WidgetGridGalleryProps;
+  ref: HTMLUListElement;
+  stylesNames: WidgetGridGalleryStylesNames;
+}>;
+
+const defaultProps = {
+  orientation: 'horizontal',
+  scale: 0.5,
+} satisfies Partial<WidgetGridGalleryProps>;
+
+export const WidgetGridGallery = factory<WidgetGridGalleryFactory>((_props) => {
+  const props = useProps('WidgetGridGallery', defaultProps, _props);
+  const {
+    store,
+    orientation,
+    scale,
+    classNames,
+    className,
+    style,
+    styles,
+    unstyled,
+    vars: _vars,
+    attributes,
+    mod,
+    ref,
+    ...others
+  } = props;
+  const { engine, available } = store;
+
+  const getStyles = useStyles<WidgetGridGalleryFactory>({
+    name: 'WidgetGridGallery',
+    props,
+    classes,
+    className,
+    style,
+    classNames,
+    styles,
+    unstyled,
+    attributes,
+  });
+
+  const root = useRef<HTMLUListElement>(null);
+  const gestures = useEngine(engine, () => engine.state.gestures);
+  const declared = useEngine(engine, () => engine.state.declared > 0);
+  const drop = useEngine(engine, () => engine.state.outside && !engine.state.held?.isNew);
+
+  useEffect(() => (gestures ? gestures.addGallery(root.current!) : undefined), [gestures]);
+
+  const add = (id: string, byKey: boolean) => {
+    const index = available.findIndex((item) => item.id === id);
+    engine.add(id);
+    // The next one takes its place, for who adds more than one with the keyboard.
+    if (byKey) {
+      requestAnimationFrame(() => {
+        const tiles = root.current?.querySelectorAll<HTMLElement>('[data-widget-grid-add]');
+        (tiles?.[Math.min(index, tiles.length - 1)] ?? root.current)?.focus();
+      });
+    }
+  };
+
+  return (
+    <Box
+      component="ul"
+      aria-label={engine.labels.gallery}
+      tabIndex={-1}
+      {...getStyles('root')}
+      {...others}
+      ref={useMergedRef(ref, root)}
+      mod={[{ orientation, drop, empty: !available.length }, mod]}
+    >
+      {available.map((item) => (
+        <li key={item.id} {...getStyles('item')}>
+          <GalleryTile
+            {...{ engine, item, scale, getStyles }}
+            onAdd={(byKey) => add(item.id, byKey)}
+          />
+        </li>
+      ))}
+      {declared && !available.length && (
+        <li {...getStyles('empty')}>{engine.labels.galleryEmpty}</li>
+      )}
+    </Box>
+  );
+});
+
+interface GalleryTileProps {
+  engine: WidgetGridEngine;
+  item: WidgetGridItemInfo;
+  scale: number;
+  getStyles: ReturnType<typeof useStyles<WidgetGridGalleryFactory>>;
+  onAdd: (byKey: boolean) => void;
+}
+
+function GalleryTile({ engine, item: { id, label }, scale, getStyles, onAdd }: GalleryTileProps) {
+  const metrics = useEngine(engine, () => engine.state.metrics);
+  const out = useEngine(engine, () => engine.state.held?.id === id);
+  const size = engine.sizeOf(id);
+  const px = metrics && tileSize(size, metrics);
+  const preview = useRef<HTMLDivElement>(null);
+  const release = useRef<(() => void) | null>(null);
+
+  // The widget draws itself in here: it is its component that has its content.
+  const slot = useCallback(
+    (element: HTMLDivElement | null) => {
+      preview.current = element;
+      release.current?.();
+      release.current = element && engine.setSlot(id, element);
+    },
+    [engine, id]
+  );
+
+  return (
+    <button
+      {...getStyles('tile')}
+      type="button"
+      aria-label={engine.labels.addTile(label, { w: size.w, h: size.h })}
+      data-out={out || undefined}
+      data-widget-grid-add
+      onPointerDown={(event) =>
+        engine.state.gestures?.pull(event.nativeEvent, id, preview.current!)
+      }
+      onClick={(event) => onAdd(event.detail === 0)}
+    >
+      <div
+        {...getStyles('preview')}
+        ref={slot}
+        style={{
+          ...getStyles('preview').style,
+          width: px ? `calc(${px.width}px * var(--_scale))` : undefined,
+          aspectRatio: px ? `${px.width} / ${px.height}` : undefined,
+          ['--_width' as string]: px?.width,
+          ['--_height' as string]: px?.height,
+          ['--_scale' as string]: scale,
+        }}
+      />
+      <span {...getStyles('label')}>
+        {label}{' '}
+        <span {...getStyles('size')}>
+          {size.w} × {size.h}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+WidgetGridGallery.classes = classes;
+WidgetGridGallery.displayName = 'WidgetGridGallery';

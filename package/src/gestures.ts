@@ -1,0 +1,489 @@
+import type { HoldKind, WidgetGridEngine } from './engine';
+import { clampSize, moveTo, nearestIndex, tileSize } from './layout';
+import { Speed } from './motion';
+import type { Box, GridView } from './view';
+
+/** A press on these is theirs: it starts no long press, and outside the grid it does not end the edit mode. */
+const INTERACTIVE = [
+  'input',
+  'textarea',
+  'select',
+  'button',
+  'a[href]',
+  'label',
+  'summary',
+  '[contenteditable]:not([contenteditable="false"])',
+  'audio[controls]',
+  'video[controls]',
+  '[role="button"]',
+  '[role="slider"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[data-no-long-press]',
+].join(',');
+
+export const LONG_PRESS_DELAY = 400;
+/** In the edit mode a finger takes a tile after this, and scrolls the page before. */
+const TOUCH_HOLD = 150;
+const TOUCH_SLOP = 8;
+const MOUSE_SLOP = 4;
+/** Past half a cell, and this much more, a tile being resized takes another column or row. */
+const SIZE_HYSTERESIS = 8;
+const SCROLL_EDGE = 56;
+const SCROLL_SPEED = 900;
+/** How far out of the grid a tile from the gallery still has a place in it. */
+const REACH = 24;
+
+export interface GestureOptions {
+  longPress: boolean;
+  closeOnClickOutside: boolean;
+}
+
+interface Press {
+  id: string;
+  kind: HoldKind;
+  pointerId: number;
+  touch: boolean;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  /** The tile of the gallery it started on */
+  source: HTMLElement | null;
+  /** The press turns the edit mode on */
+  starts: boolean;
+  timer: number;
+}
+
+type From = Pick<Press, 'id' | 'kind' | 'source' | 'starts'>;
+
+interface Drag extends Press {
+  speed: Speed;
+  moved: boolean;
+  /** Where the pointer has the tile, in px of the tile */
+  grabX: number;
+  grabY: number;
+  start: Box;
+  overGallery: boolean;
+  /** Pointer, page and layout of the last time: with nothing changed there is nothing to do */
+  seen: string;
+}
+
+const distance = (press: Press) => Math.hypot(press.x - press.startX, press.y - press.startY);
+
+const contains = ({ left, right, top, bottom }: DOMRect, x: number, y: number, reach = 0) =>
+  x >= left - reach && x <= right + reach && y >= top - reach && y <= bottom + reach;
+
+/** What the pointer does to one grid and to its galleries. */
+export class Gestures {
+  private readonly engine: WidgetGridEngine;
+  private readonly view: GridView;
+  private readonly options: () => GestureOptions;
+  private press: Press | null = null;
+  private drag: Drag | null = null;
+  private scrollers: Element[] = [];
+
+  constructor(engine: WidgetGridEngine, view: GridView, options: () => GestureOptions) {
+    this.engine = engine;
+    this.view = view;
+    this.options = options;
+  }
+
+  attach() {
+    const { grid, root } = this.view;
+    const controller = new AbortController();
+    const { signal } = controller;
+    grid.addEventListener('pointerdown', this.onPointerDown, { signal });
+    this.holdPage(grid, signal);
+    // The focus ring is for who came with the keyboard, on the tiles the script focuses too.
+    const byPointer = (on: boolean) => () => root.toggleAttribute('data-pointer', on);
+    root.addEventListener('pointerdown', byPointer(true), { signal, capture: true });
+    root.addEventListener('keydown', byPointer(false), { signal, capture: true });
+    window.addEventListener('pointermove', this.onPointerMove, { signal });
+    window.addEventListener('pointerup', this.onPointerUp, { signal });
+    window.addEventListener('pointercancel', this.onPointerCancel, { signal });
+    window.addEventListener('click', this.onClick, { signal, capture: true });
+    return () => {
+      controller.abort();
+      this.cancel();
+    };
+  }
+
+  /** While a tile is in hand the page under the finger stays still, and the browser opens nothing. */
+  private holdPage(element: HTMLElement, signal: AbortSignal) {
+    const stop = (event: Event) => {
+      const busy = this.drag || (event.type === 'contextmenu' && this.press?.touch);
+      if (busy && event.cancelable) event.preventDefault();
+    };
+    element.addEventListener('touchmove', stop, { signal, passive: false });
+    element.addEventListener('dragstart', stop, { signal });
+    element.addEventListener('contextmenu', stop, { signal });
+  }
+
+  /** A gallery on the page: where a tile is let go to be removed. */
+  addGallery(gallery: HTMLElement) {
+    const controller = new AbortController();
+    this.holdPage(gallery, controller.signal);
+    this.engine.galleries.add(gallery);
+    return () => {
+      controller.abort();
+      this.engine.galleries.delete(gallery);
+    };
+  }
+
+  /** A press on a tile of a gallery, whose preview is `source`. */
+  pull(event: PointerEvent, id: string, source: HTMLElement) {
+    this.start(event, { id, kind: 'move', source, starts: false });
+  }
+
+  /* ---- The press ---- */
+
+  private onPointerDown = (event: PointerEvent) => {
+    const { engine, view } = this;
+    const target = event.target as Element;
+    // A grid inside a tile has its own.
+    if (target.closest('[data-widget-grid]') !== view.grid) return;
+    const item = target.closest<HTMLElement>('[data-widget-grid-item]');
+    const id = item?.dataset.widgetGridItem;
+    if (!item || !id) return;
+
+    if (engine.state.editing) {
+      const kind = target.closest('[data-widget-grid-resize]') ? 'resize' : 'move';
+      this.start(event, { id, kind, source: null, starts: false });
+    } else if (
+      this.options().longPress &&
+      engine.canStart() &&
+      !target.closest(INTERACTIVE)?.closest('[data-widget-grid-item]')
+    ) {
+      this.start(event, { id, kind: 'move', source: null, starts: true });
+    }
+  };
+
+  private start(event: PointerEvent, from: From) {
+    if (event.button !== 0 || !event.isPrimary || this.drag) return;
+    this.release();
+    const touch = event.pointerType === 'touch';
+    const press: Press = {
+      ...from,
+      pointerId: event.pointerId,
+      touch,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      timer: 0,
+    };
+    this.press = press;
+    if (press.starts) {
+      this.mark(press, true);
+      press.timer = window.setTimeout(() => this.onLongPress(press), LONG_PRESS_DELAY);
+    } else if (touch && press.kind === 'move') {
+      press.timer = window.setTimeout(() => this.begin(press), TOUCH_HOLD);
+    }
+  }
+
+  private mark(press: Press, on: boolean) {
+    this.view.elements(press.id)?.item.toggleAttribute('data-pressing', on);
+  }
+
+  private release() {
+    const { press } = this;
+    this.press = null;
+    if (!press) return;
+    window.clearTimeout(press.timer);
+    if (press.starts) this.mark(press, false);
+  }
+
+  private onLongPress(press: Press) {
+    const { engine } = this;
+    const begin = () => {
+      if (this.press === press && engine.state.editing) this.begin(press);
+      else this.release();
+    };
+    window.getSelection()?.removeAllRanges();
+    engine.setEditing(true);
+    // A controlled grid is in the edit mode once the app has rendered.
+    if (engine.state.editing) begin();
+    else requestAnimationFrame(begin);
+  }
+
+  private onPointerMove = (event: PointerEvent) => {
+    const active = this.drag ?? this.press;
+    if (!active || event.pointerId !== active.pointerId) return;
+    active.x = event.clientX;
+    active.y = event.clientY;
+    if (this.drag) {
+      this.drag.speed.add(event.clientX, event.clientY, performance.now());
+      return;
+    }
+    const press = active;
+    const slop = press.touch ? TOUCH_SLOP : MOUSE_SLOP;
+    if (distance(press) <= slop) return;
+    // Before its time a finger scrolls the page, and a mouse selects the text.
+    if (press.starts || (press.touch && press.kind === 'move')) this.release();
+    else this.begin(press);
+  };
+
+  private onPointerUp = (event: PointerEvent) => {
+    if (this.drag?.pointerId === event.pointerId) {
+      this.drag.x = event.clientX;
+      this.drag.y = event.clientY;
+      this.end();
+    } else if (this.press?.pointerId === event.pointerId) {
+      const { press } = this;
+      this.release();
+      const onButton = (event.target as Element).closest?.('[data-widget-grid-remove]');
+      if (!press.starts && !press.source && !onButton) this.tap(press);
+    }
+  };
+
+  private onPointerCancel = (event: PointerEvent) => {
+    if ((this.drag ?? this.press)?.pointerId === event.pointerId) this.cancel();
+  };
+
+  /** A tap is the way to move a tile for who cannot drag: one picks it up, the next says where. */
+  private tap({ id, kind }: Press) {
+    const { engine, view } = this;
+    const { held } = engine.state;
+    if (kind === 'resize') {
+      engine.nextSize(id);
+    } else if (held && held.id !== id) {
+      engine.landOn(id);
+    } else {
+      view.focus(id);
+      engine.toggleHold(id, 'tap');
+    }
+  }
+
+  /** The click that ends a drag belongs to the drag. */
+  private swallowClick() {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const stop = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('click', stop, { signal, capture: true });
+    window.setTimeout(() => controller.abort(), 100);
+    this.swallowing = signal;
+  }
+
+  private swallowing: AbortSignal | null = null;
+
+  /** A click on an empty part of the page ends the edit mode. */
+  private onClick = (event: MouseEvent) => {
+    const { engine, view } = this;
+    const target = event.target as Element;
+    if (this.swallowing && !this.swallowing.aborted) return;
+    if (!engine.state.editing || !this.options().closeOnClickOutside) return;
+    if (!engine.canStart() || !target.closest || target.closest(INTERACTIVE)) return;
+    const inside = [view.grid, ...engine.galleries].some((element) => element.contains(target));
+    if (!inside) engine.setEditing(false);
+  };
+
+  /* ---- The drag ---- */
+
+  private begin(press: Press) {
+    const { engine, view } = this;
+    this.release();
+    const { source, id } = press;
+    const start = source
+      ? { left: 0, top: 0, ...tileSize(engine.sizeOf(id), view.metrics()) }
+      : view.boxOf(id);
+    if (!start) return;
+    const { left, top, scale } = view.origin();
+    const from = source?.getBoundingClientRect() ?? {
+      left: left + start.left * scale,
+      top: top + start.top * scale,
+      width: start.width * scale,
+      height: start.height * scale,
+    };
+    // A tile of the gallery is held at the same point of its preview, its name under it included.
+    const share = (value: number) => Math.min(1, Math.max(0, value));
+    const grabX = (press.startX - from.left) / from.width;
+    const grabY = (press.startY - from.top) / from.height;
+    this.drag = {
+      ...press,
+      speed: new Speed(),
+      moved: false,
+      start,
+      grabX: (source ? share(grabX) : grabX) * start.width,
+      grabY: (source ? share(grabY) : grabY) * start.height,
+      overGallery: false,
+      seen: '',
+    };
+    this.scrollers = scrollParents(view.grid);
+    engine.hold(id, press.kind, 'drag', !!source);
+    if (!source) view.focus(id);
+    view.onFrame = this.onFrame;
+    this.follow();
+    view.run();
+  }
+
+  private onFrame = (seconds: number) => {
+    const { drag, engine } = this;
+    if (!drag) return;
+    // Let go by something else: Escape, the app, another width.
+    if (engine.state.held?.id !== drag.id || !engine.state.editing) {
+      this.finish();
+      return;
+    }
+    drag.moved ||= distance(drag) > TOUCH_SLOP;
+    if (drag.moved && !drag.overGallery) scrollBy(this.scrollers, drag, seconds);
+    this.follow();
+  };
+
+  /** Draws the tile under the pointer, and asks for the place or the size that comes of it. */
+  private follow() {
+    const { drag, view, engine } = this;
+    if (!drag) return;
+    const { left, top } = view.origin();
+    const seen = [drag.x, drag.y, left, top, engine.state.arrangement].join();
+    if (seen === drag.seen) return;
+    drag.seen = seen;
+    if (drag.kind === 'resize') this.followSize(drag);
+    else this.followPlace(drag);
+  }
+
+  private followPlace(drag: Drag) {
+    const { engine, view } = this;
+    const { id, source, x, y } = drag;
+    const origin = view.origin();
+    const metrics = view.metrics();
+    drag.overGallery = [...engine.galleries].some((gallery) =>
+      contains(gallery.getBoundingClientRect(), x, y)
+    );
+    const outside = source
+      ? drag.overGallery || !contains(origin.rect, x, y, REACH * origin.scale)
+      : drag.overGallery && engine.item(id)?.removable !== false;
+
+    const { scale } = origin;
+    const tiles = engine.current();
+    const box = {
+      ...tileSize(engine.sizeSeen(id), metrics),
+      left: (x - origin.left) / scale - drag.grabX,
+      top: (y - origin.top) / scale - drag.grabY,
+    };
+    view.take({ id, kind: 'move', box, grab: `${drag.grabX}px ${drag.grabY}px` });
+    const index = outside ? Infinity : nearestIndex(tiles, id, box, metrics);
+    engine.arrange(moveTo(tiles, id, index), outside);
+  }
+
+  private followSize(drag: Drag) {
+    const { engine, view } = this;
+    const { id, start } = drag;
+    const origin = view.origin();
+    const metrics = view.metrics();
+    const item = engine.current().find((entry) => entry.id === id);
+    if (!item) return;
+    const limits = engine.item(id) ?? {};
+    const min = tileSize(clampSize({ w: 1, h: 1 }, limits, metrics.cols), metrics);
+    const most = clampSize({ w: metrics.cols, h: 1e4 }, limits, metrics.cols);
+    const max = tileSize(most, metrics);
+
+    const x = (drag.x - origin.left) / origin.scale - start.left;
+    const y = (drag.y - origin.top) / origin.scale - start.top;
+    const wanted = {
+      width: start.width + (metrics.rtl ? drag.grabX - x : x - drag.grabX),
+      height: start.height + y - drag.grabY,
+    };
+    const width = resist(wanted.width, min.width, max.width);
+    const height = resist(wanted.height, min.height, max.height);
+    view
+      .elements(id)
+      ?.item.toggleAttribute('data-limit', width !== wanted.width || height !== wanted.height);
+
+    const shown = Math.min(item.w, metrics.cols);
+    engine.arrange(
+      engine.sized(id, {
+        w: snap(wanted.width, shown, metrics.colWidth, metrics.colGap),
+        h: snap(wanted.height, item.h, metrics.rowHeight, metrics.rowGap),
+      })
+    );
+    const left = metrics.rtl ? start.left + start.width - width : start.left;
+    view.take({ id, kind: 'resize', box: { left, top: start.top, width, height }, grab: '' });
+  }
+
+  private finish() {
+    const { drag, view } = this;
+    if (!drag) return;
+    this.drag = null;
+    view.onFrame = null;
+    view.elements(drag.id)?.item.removeAttribute('data-limit');
+    view.letGo(drag.speed.at(performance.now()));
+    this.swallowClick();
+  }
+
+  private end() {
+    if (this.engine.state.held) this.follow();
+    this.finish();
+    this.engine.drop();
+  }
+
+  cancel() {
+    this.release();
+    if (!this.drag) return;
+    this.finish();
+    this.engine.cancel(true);
+  }
+}
+
+/** Past a limit the tile follows a quarter of the way, and no more than a little. */
+function resist(value: number, min: number, max: number) {
+  if (value < min) return min - Math.min((min - value) * 0.25, 24);
+  if (value > max) return max + Math.min((value - max) * 0.25, 24);
+  return value;
+}
+
+/** How many cells a length is, going on from how many it was. */
+function snap(length: number, from: number, cell: number, gap: number) {
+  const step = cell + gap;
+  if (step <= 0) return from;
+  const exact = (length + gap) / step;
+  const play = 0.5 + Math.min(SIZE_HYSTERESIS / step, 0.4);
+  if (exact > from + play) return Math.max(from + 1, Math.round(exact - (play - 0.5)));
+  if (exact < from - play) return Math.min(from - 1, Math.round(exact + (play - 0.5)));
+  return from;
+}
+
+function scrollParents(element: Element): Element[] {
+  const result: Element[] = [];
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    if (/auto|scroll/.test(overflowX + overflowY) && parent !== document.body) result.push(parent);
+  }
+  const page = document.scrollingElement;
+  if (page && !result.includes(page)) result.push(page);
+  return result;
+}
+
+/** Near an edge the nearest parent that can still go that way scrolls, faster the nearer. */
+function scrollBy(scrollers: Element[], { x, y }: { x: number; y: number }, seconds: number) {
+  const pull = (position: number, from: number, to: number) => {
+    const edge = Math.min(SCROLL_EDGE, (to - from) / 4);
+    if (position < from + edge) return Math.max(-1, (position - from - edge) / edge);
+    if (position > to - edge) return Math.min(1, (position - to + edge) / edge);
+    return 0;
+  };
+  for (const scroller of scrollers) {
+    const page = scroller === document.scrollingElement;
+    const rect = scroller.getBoundingClientRect();
+    const box = page
+      ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+      : {
+          left: Math.max(rect.left, 0),
+          top: Math.max(rect.top, 0),
+          right: Math.min(rect.right, window.innerWidth),
+          bottom: Math.min(rect.bottom, window.innerHeight),
+        };
+    const before = { left: scroller.scrollLeft, top: scroller.scrollTop };
+    const step = SCROLL_SPEED * seconds;
+    const dx = pull(x, box.left, box.right) * step;
+    const dy = pull(y, box.top, box.bottom) * step;
+    if (dx) scroller.scrollLeft += dx;
+    if (dy) scroller.scrollTop += dy;
+    if (scroller.scrollLeft !== before.left || scroller.scrollTop !== before.top) return;
+  }
+}
