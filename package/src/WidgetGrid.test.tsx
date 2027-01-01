@@ -433,6 +433,41 @@ describe('a controlled layout', () => {
     expect(tile('b')).toBeInTheDocument();
   });
 
+  it('fades a tile from where it was when the app answers in the same render', () => {
+    // A tile is as far from the left as its order says
+    const rect = jest
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        const order = (this as HTMLElement).style.getPropertyValue('--widget-grid-order');
+        const at = order && !this.hasAttribute('data-leaving') ? Number(order) * 100 : 0;
+        return {
+          left: at,
+          top: 0,
+          width: 100,
+          height: 100,
+          right: at + 100,
+          bottom: 100,
+        } as DOMRect;
+      });
+    function App() {
+      const [layout, setLayout] = useState(LAYOUT);
+      return (
+        <WidgetGrid defaultEditing layout={layout} onLayoutChange={setLayout}>
+          {items}
+        </WidgetGrid>
+      );
+    }
+    const { container } = testingRender(<App />, {
+      wrapper: ({ children }) => <MantineProvider>{children}</MantineProvider>,
+    });
+    const tile = container.querySelector<HTMLElement>('[data-widget-grid-item="c"]')!;
+    const from = tile.getBoundingClientRect().left;
+    fireEvent.click(tile.querySelector('[data-widget-grid-remove]')!);
+    expect(tile).toHaveAttribute('data-leaving');
+    expect([from, tile.style.left]).toEqual([200, '200px']);
+    rect.mockRestore();
+  });
+
   it('makes two changes in a row, and undoes them one by one', () => {
     let store!: WidgetGridStore;
     const onLayoutChange = jest.fn();
