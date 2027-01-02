@@ -2,7 +2,7 @@
 
 > A widget dashboard you arrange as on a phone's home screen: long press, drag, resize, remove and add.
 
-- Version: 1.0.0
+- Version: 1.0.1
 - Install: `npm install @gfazioli/mantine-widget-grid`
 - Import: `import { WidgetGrid } from '@gfazioli/mantine-widget-grid';`
 - Styles, required once at the root of the application, after `@mantine/core/styles.css`: `import '@gfazioli/mantine-widget-grid/styles.css';`
@@ -790,7 +790,7 @@ export const Notes = () => (
 While the tiles are being arranged:
 
 - **Drag** a tile from any point, and the others make room. A finger holds it for a moment first, so a swipe still scrolls the page.
-- **Pull the corner** to resize it, or tap the corner to go through its sizes.
+- **Pull the corner** to resize it, or tap the corner to go through its sizes. In the last column of a phone there is no room to pull: push the corner to the edge of the screen, and the tile takes one more column and goes where it fits.
 - **Press the badge** to remove it.
 - **Tap a tile, then another one**, to move it there without dragging.
 
