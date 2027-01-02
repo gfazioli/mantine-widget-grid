@@ -15,6 +15,11 @@
 
 </div>
 
+<div align="center">
+  <p><img src="https://raw.githubusercontent.com/gfazioli/gfazioli/master/glancecard/mantine-widget-grid.svg" width="880" alt="mantine-widget-grid at a glance, refreshed daily: commits, releases, stars, issues and pull requests, a year of commit activity, the weekly rhythm, languages, latest commits and releases, contributors" /><br>
+  <sub>Made with <a href="https://github.com/gfazioli/glancecard">glancecard</a> · refreshed daily</sub></p>
+</div>
+
 ## Overview
 
 This component is created on top of the [Mantine](https://mantine.dev/) library.
@@ -41,6 +46,12 @@ It requires **Mantine 9.x** and **React 19**.
 - ♿ **Accessible**: every step is said to a screen reader, in your language
 - 🐢 **Reduced motion**: no jiggle and no springs, and a calm version for everyone with `jiggle={false}`
 - 🧩 **Styles API** and **TypeScript** support, like every Mantine component
+
+## Video tutorial
+
+[![Build a dashboard your users can arrange | Mantine Extensions Tutorial 35](https://i.ytimg.com/vi/Odkrhheb3VQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=Odkrhheb3VQ)
+
+**Build a dashboard your users can arrange** (2:31): install Widget Grid, put four widgets on a grid and hold one to rearrange them, drag a tile and pull its corner, save the layout from onLayoutChange, add your own Edit and Undo buttons with useWidgetGrid and a gallery for the widgets that are not on the grid, then see the same order in two columns and move a tile with the keyboard. More in the [Mantine Extensions Tutorials](https://www.youtube.com/playlist?list=PLdYqZHmBU1Bk) playlist.
 
 ## Installation
 
