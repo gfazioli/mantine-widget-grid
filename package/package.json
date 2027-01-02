@@ -1,6 +1,6 @@
 {
   "name": "@gfazioli/mantine-widget-grid",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "A widget dashboard you arrange as on a phone's home screen: long press, drag, resize, remove and add.",
   "homepage": "https://gfazioli.github.io/mantine-widget-grid/",
   "packageManager": "yarn@4.0.1",
