@@ -12,6 +12,7 @@ import {
   type WidgetGridProps,
   type WidgetGridStore,
 } from './index';
+import { pack } from './layout';
 
 // oxlint-disable-next-line typescript/no-require-imports
 const { renderToString } = require('react-dom/server.node') as {
@@ -874,6 +875,125 @@ describe('the edit mode', () => {
     expect(store.current.editing).toBe(false);
     update({ editing: true, onEditingChange });
     expect(store.current.editing).toBe(true);
+  });
+});
+
+describe('a corner pulled to the edge of the screen', () => {
+  const SCREEN = 390;
+  const GRID = { left: 24, width: 342 };
+  const COLUMN = GRID.width / 2;
+
+  /**
+   * A phone with two columns and `b` in the second one. The page is as wide as what is drawn in it
+   * and scrolls that far, which is how the tile and the page used to run after each other.
+   */
+  function phone(limits = {}) {
+    let scrolled = 0;
+    const page = document.documentElement;
+    const cells = () => {
+      const layout = [...document.querySelectorAll<HTMLElement>('[data-widget-grid-item]')]
+        .map(({ dataset, style }) => ({
+          id: dataset.widgetGridItem!,
+          order: Number(style.getPropertyValue('--widget-grid-order')),
+          w: Number(style.getPropertyValue('--widget-grid-w')),
+          h: Number(style.getPropertyValue('--widget-grid-h')),
+        }))
+        .sort((one, other) => one.order - other.order);
+      return pack(layout, 2);
+    };
+    const drawn = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-widget-grid-item]')].map((item) => {
+        const { x, w } = cells().get(item.dataset.widgetGridItem!)!;
+        const { transform, width } = (item.firstElementChild as HTMLElement).style;
+        const moved = Number(/translate3d\(([-\d.e]+)px/.exec(transform)?.[1] ?? 0);
+        return GRID.left + x * COLUMN + moved + (parseFloat(width) || w * COLUMN);
+      });
+    const widest = () => Math.max(SCREEN, ...drawn());
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+
+    jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      const from = GRID.left - scrolled;
+      const cell = cells().get((this as HTMLElement).dataset.widgetGridItem ?? '');
+      if (!cell) return rect(from, 0, GRID.width, 400);
+      return rect(from + cell.x * COLUMN, cell.y * 100, cell.w * COLUMN, cell.h * 100);
+    });
+    jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(GRID.width);
+    jest.spyOn(page, 'clientWidth', 'get').mockReturnValue(SCREEN);
+    jest.spyOn(page, 'scrollWidth', 'get').mockImplementation(widest);
+    jest.spyOn(page, 'scrollLeft', 'get').mockImplementation(() => scrolled);
+    page.scrollBy = (({ left }: ScrollToOptions) => {
+      scrolled = Math.min(Math.max(0, scrolled + left!), widest() - SCREEN);
+    }) as typeof page.scrollBy;
+    Object.defineProperty(document, 'scrollingElement', { value: page, configurable: true });
+    Object.defineProperty(window, 'innerWidth', { value: SCREEN, configurable: true });
+
+    const onLayoutChange = jest.fn();
+    const view = setup(
+      {
+        defaultLayout: [
+          { id: 'a', w: 1, h: 2 },
+          { id: 'b', w: 1, h: 1 },
+        ],
+        onLayoutChange,
+      },
+      {
+        cols: 2,
+        children: [
+          <WidgetGrid.Item key="a" id="a" label="Alpha" />,
+          <WidgetGrid.Item key="b" id="b" label="Beta" {...limits} />,
+        ],
+      }
+    );
+    view.edit();
+    const corner = view.tile('b')!.querySelector('[data-widget-grid-resize]')!;
+    const at = { clientX: GRID.left + GRID.width - 12, clientY: 90, pointerType: 'touch' };
+    /** What the grid and the page are, frame after frame, with the finger there. */
+    const pull = (clientX: number, frames = 60) => {
+      fireEvent.pointerMove(window, { ...at, clientX });
+      return Array.from({ length: frames }, () => {
+        act(() => jest.advanceTimersByTime(16));
+        return `${view.tile('b')!.style.getPropertyValue('--widget-grid-w')} columns, scrolled ${scrolled}, ${widest()} wide`;
+      }).filter((frame, index, all) => frame !== all[index - 1]);
+    };
+    fireEvent.pointerDown(corner, { ...at, button: 0 });
+    return { ...view, onLayoutChange, pull, start: at.clientX };
+  }
+
+  const { innerWidth } = window;
+  afterEach(() => {
+    // The click after a drag is dropped for a moment, and the next test has clicks of its own.
+    fireEvent.pointerUp(window);
+    act(() => jest.runAllTimers());
+    Reflect.deleteProperty(document, 'scrollingElement');
+    Reflect.deleteProperty(document.documentElement, 'scrollBy');
+    Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true });
+  });
+
+  it('takes one more column, and the page does not go after it', () => {
+    const { pull, size, onLayoutChange } = phone();
+    expect(pull(SCREEN - 30)).toEqual(['1 columns, scrolled 0, 390 wide']);
+    expect(pull(SCREEN - 4)).toEqual(['2 columns, scrolled 0, 390 wide']);
+    fireEvent.pointerUp(window, { clientX: SCREEN - 4, clientY: 90 });
+    expect(size('b')).toBe('2x1');
+    expect(onLayoutChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the column back away from the edge, and not at the first tremble', () => {
+    const { pull, start, size, onLayoutChange } = phone();
+    pull(SCREEN - 4);
+    expect(pull(SCREEN - 14)).toEqual(['2 columns, scrolled 0, 390 wide']);
+    expect(pull(start)).toEqual(['1 columns, scrolled 0, 390 wide']);
+    fireEvent.pointerUp(window, { clientX: start, clientY: 90 });
+    expect(size('b')).toBe('1x1');
+    expect(onLayoutChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps the limit of the tile', () => {
+    const { pull } = phone({ maxW: 1 });
+    expect(pull(SCREEN - 4)).toEqual(['1 columns, scrolled 0, 390 wide']);
   });
 });
 
