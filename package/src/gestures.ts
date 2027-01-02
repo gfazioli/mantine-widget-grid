@@ -1,8 +1,8 @@
 import { clamp } from '@mantine/hooks';
 import type { HoldKind, WidgetGridEngine } from './engine';
-import { clampSize, moveTo, nearestIndex, tileSize } from './layout';
+import { clampSize, moveTo, nearestIndex, tileSize, type Metrics } from './layout';
 import { Speed } from './motion';
-import type { Box, GridView } from './view';
+import { isRtl, type Box, type GridView } from './view';
 
 /**
  * A press on these is theirs and starts no long press. Not a checkbox or a label: a list of tasks is
@@ -41,6 +41,11 @@ const TAKE = 4;
 const DOUBLE_CLICK = 500;
 /** Past half a cell, and this much more, a tile being resized takes another column or row. */
 const SIZE_HYSTERESIS = 8;
+/**
+ * A corner pushed this near to the edge of the screen asks for a column that the screen has no room
+ * to show, and twice as far from it gives it back.
+ */
+const PUSH = 16;
 const SCROLL_EDGE = 56;
 const SCROLL_SPEED = 840;
 /** How far out of the grid a tile from the gallery still has a place in it. */
@@ -85,6 +90,12 @@ interface Drag extends Press {
   grabY: number;
   start: Box;
   overGallery: boolean;
+  /** How many columns there are from its own to the last */
+  fits: number;
+  /** The corner is at the edge of the screen, and has taken one more column there */
+  pushed: boolean;
+  /** How wide the content of each scrolling parent was, before the tile could make it wider */
+  widths: number[];
   /** What is less than a pixel of the scroll at an edge, which a browser would drop */
   rest: { x: number; y: number };
   /** Pointer, page and layout of the last time: with nothing changed there is nothing to do */
@@ -352,6 +363,7 @@ export class Gestures {
     const share = (value: number) => clamp(value, 0, 1);
     const grabX = (press.startX - from.left) / from.width;
     const grabY = (press.startY - from.top) / from.height;
+    this.scrollers = scrollParents(view.grid);
     this.drag = {
       ...press,
       speed: new Speed(),
@@ -361,12 +373,15 @@ export class Gestures {
       grabX: (source ? share(grabX) : grabX) * start.width,
       grabY: (source ? share(grabY) : grabY) * start.height,
       overGallery: false,
+      fits: 0,
+      pushed: false,
+      widths: this.scrollers.map(({ scrollWidth }) => scrollWidth),
       rest: { x: 0, y: 0 },
       seen: '',
     };
-    this.scrollers = scrollParents(view.grid);
     capture(view.grid, press.pointerId);
     engine.hold(id, press.kind, 'drag', !!source);
+    this.drag.fits = engine.state.cols - engine.place(id).column + 1;
     if (!source) view.focus(id);
     view.onFrame = this.onFrame;
     this.follow();
@@ -440,7 +455,13 @@ export class Gestures {
       width: start.width + (metrics.rtl ? drag.grabX - x : x - drag.grabX),
       height: start.height + y - drag.grabY,
     };
+    const more = this.pushedTo(drag, metrics, wanted.width, origin.scale);
     const width = resist(wanted.width, min.width, max.width);
+    // Drawn past the content of the page it would widen it, and the page would scroll after it.
+    const drawn =
+      width > start.width
+        ? Math.max(start.width, Math.min(width, this.roomFor(drag, metrics, origin)))
+        : width;
     const height = resist(wanted.height, min.height, max.height);
     view
       .elements(id)
@@ -449,12 +470,50 @@ export class Gestures {
     const shown = Math.min(item.w, metrics.cols);
     engine.arrange(
       engine.sized(id, {
-        w: snap(wanted.width, shown, metrics.colWidth, metrics.colGap),
+        w: more ?? snap(wanted.width, shown, metrics.colWidth, metrics.colGap),
         h: snap(wanted.height, item.h, metrics.rowHeight, metrics.rowGap),
       })
     );
-    const left = metrics.rtl ? start.left + start.width - width : start.left;
-    view.take({ id, kind: 'resize', box: { left, top: start.top, width, height }, grab: '' });
+    const left = metrics.rtl ? start.left + start.width - drawn : start.left;
+    view.take({
+      id,
+      kind: 'resize',
+      box: { left, top: start.top, width: drawn, height },
+      grab: '',
+    });
+  }
+
+  /**
+   * The columns of a tile pushed against the edge of the screen: one more than there are from its
+   * place to the last, which puts it on a row of its own. Null where the pointer can get there by
+   * itself, and while something can still scroll that way.
+   */
+  private pushedTo(drag: Drag, metrics: Metrics, width: number, scale: number): number | null {
+    const { fits, startX, x } = drag;
+    const { cols, colWidth, colGap, rtl } = metrics;
+    const edge = screenEdge(rtl);
+    const toEdge = (at: number) => (rtl ? at - edge : edge - at);
+    const reach = width + Math.max(0, toEdge(x)) / scale;
+    const short = fits < cols && snap(reach, fits, colWidth, colGap) <= fits;
+    // A corner that starts near the edge has less of a way to go, there and back.
+    const near = Math.min(PUSH, toEdge(startX) / 3);
+    drag.pushed =
+      short &&
+      (drag.pushed
+        ? toEdge(x) < near * 2
+        : toEdge(x) <= near && !this.scrollers.some((scroller) => canScroll(scroller, rtl)));
+    return drag.pushed ? fits + 1 : null;
+  }
+
+  /** How wide the tile can be drawn within what its scrolling parents had to show. */
+  private roomFor(drag: Drag, { colGap, rtl }: Metrics, origin: ReturnType<GridView['origin']>) {
+    const from = origin.left + this.view.start(drag.start) * origin.scale;
+    const room = this.scrollers.map((scroller, index) => {
+      const end = contentEnd(scroller, drag.widths[index], rtl);
+      return rtl ? from - end : end - from;
+    });
+    // The corner has its hit area out of the tile, by half of the gap.
+    return Math.min(...room) / origin.scale - colGap / 2;
   }
 
   private finish() {
@@ -516,6 +575,31 @@ function scrollParents(element: Element): Element[] {
   return result;
 }
 
+/** Where the screen ends. On a phone `innerWidth` is as wide as what sticks out of the page. */
+function screenEdge(left: boolean) {
+  const seen = window.visualViewport;
+  return (seen?.offsetLeft ?? 0) + (left ? 0 : (seen?.width ?? window.innerWidth));
+}
+
+/** Where the content of a scrolling parent ends on screen, when it is as wide as this. */
+function contentEnd(scroller: Element, width: number, left: boolean) {
+  const { clientLeft, clientWidth, scrollLeft } = scroller;
+  const page = scroller === document.scrollingElement;
+  const rect = scroller.getBoundingClientRect();
+  const scale = page ? 1 : rect.width / (scroller as HTMLElement).offsetWidth || 1;
+  const from = clientLeft - scrollLeft;
+  return (page ? 0 : rect.left) + (left ? from + clientWidth - width : from + width) * scale;
+}
+
+/** There is more to see on that side. */
+function canScroll(scroller: Element, left: boolean) {
+  const { clientWidth, scrollLeft, scrollWidth } = scroller;
+  // A phone shows a page that sticks out a little by zooming out, and has nothing to scroll.
+  const shown = scroller === document.scrollingElement ? window.innerWidth : clientWidth;
+  const gone = Math.abs(scrollLeft);
+  return isRtl(scroller) === left ? gone < scrollWidth - shown - 1 : gone >= 1;
+}
+
 /** Without it an iframe under the pointer takes its events, and the release is never heard of. */
 function capture(element: HTMLElement, pointerId: number) {
   try {
@@ -546,15 +630,16 @@ function scrollBy(scrollers: Element[], { x, y, rest }: Drag, seconds: number) {
     if (position > to - edge) return Math.min(1, (position - to + edge) / edge) ** 2;
     return 0;
   };
+  const [start, end] = [screenEdge(true), screenEdge(false)];
   for (const scroller of scrollers) {
     const page = scroller === document.scrollingElement;
     const rect = scroller.getBoundingClientRect();
     const box = page
-      ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+      ? { left: start, top: 0, right: end, bottom: window.innerHeight }
       : {
-          left: Math.max(rect.left, 0),
+          left: Math.max(rect.left, start),
           top: Math.max(rect.top, 0),
-          right: Math.min(rect.right, window.innerWidth),
+          right: Math.min(rect.right, end),
           bottom: Math.min(rect.bottom, window.innerHeight),
         };
     const before = { left: scroller.scrollLeft, top: scroller.scrollTop };

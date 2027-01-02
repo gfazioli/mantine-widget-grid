@@ -142,14 +142,23 @@ function keepScroll(element: HTMLElement, change: () => void) {
   scrolled.forEach(({ node, top, left }) => node.scrollTo({ top, left, behavior: 'instant' }));
 }
 
-/** The landing place goes from one cell to the next. */
-function slide({ elements }: Tile, x: number, y: number) {
+/**
+ * The landing place goes from one cell to the next, and from one size to the other: as big as the
+ * new one from the start, it would stick out of the last column and widen the page.
+ */
+function slide({ elements }: Tile, x: number, from: Box, to: Box) {
+  const y = from.top - to.top;
   if (Math.hypot(x, y) < 1) return;
-  elements.item.animate?.([{ translate: `${x}px ${y}px` }, { translate: '0px' }], {
-    duration: 160,
-    easing: 'ease-out',
-    pseudoElement: '::before',
-  });
+  const same = from.width === to.width && from.height === to.height;
+  const size = ({ width, height }: Box) =>
+    same ? {} : { width: `${width}px`, height: `${height}px` };
+  elements.item.animate?.(
+    [
+      { translate: `${x}px ${y}px`, ...size(from) },
+      { translate: '0px', ...size(to) },
+    ],
+    { duration: 160, easing: 'ease-out', pseudoElement: '::before' }
+  );
 }
 
 /**
@@ -351,7 +360,7 @@ export class GridView implements EngineView {
   }
 
   /** The side a tile is held by while its size changes: the right one in a page read from there. */
-  private start({ left, width }: Box) {
+  start({ left, width }: Box) {
     return this.rtl ? left + width : left;
   }
 
@@ -384,7 +393,7 @@ export class GridView implements EngineView {
       const to = this.measure(tile, origin);
       tile.cell = to;
       if (!still && last && to && id === this.engine.state.held?.id) {
-        slide(tile, this.start(last) - this.start(to), last.top - to.top);
+        slide(tile, this.start(last) - this.start(to), last, to);
       }
       if (this.carry?.id === id) return;
       if (this.leave(id, tile, last)) return;

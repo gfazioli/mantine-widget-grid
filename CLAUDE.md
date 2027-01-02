@@ -83,6 +83,8 @@ The demos share their widgets, `docs/demos/_widgets.tsx` and `_widgets.module.cs
 - `capture` keeps the first measure until `settle` has used it: with a controlled layout the app's answer comes in the same render as the change, and a second measure would find the page already moved.
 - A finger held for 150ms has the tile in hand (with another one in hand already, only once it moves), and lets go of it as a drag: with no movement it is still a tap (`end`), and the browser's own click was swallowed.
 - Nobody says that a component of the app has sorted its own items: a `MutationObserver` on the grid does (`reordered`).
+- Whatever is drawn past the last column widens the page, and at an edge the page scrolls after it, which pulls the tile wider still (#4). A tile being resized is not in the top layer: it is drawn no further than the content went when the drag started (`roomFor`), and its landing place changes size on the way (`slide`).
+- On a phone `innerWidth` grows with a page that sticks out: where the screen ends is in `visualViewport`.
 - Start edges, not left ones: in RTL a tile grows to the left, and its offset, its slot and its flight are measured from the right.
 - In the top layer a tile loses the transforms of its parents and keeps their CSS `zoom`: its place on screen is divided by `currentCSSZoom`.
 - `tan(atan2(100cqw, 300px))` is the scale of a preview, a length over a length with no unit: `calc(100cqw / 300px)` fails in Firefox.
